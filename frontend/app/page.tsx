@@ -65,7 +65,8 @@ import AddOpportunityModal from "./AddOpportunityModal";
 import AssignModal from "./AssignModal";
 import ContactReviewModal from "./ContactReviewModal";
 import SharePointFolderPicker from "./SharePointFolderPicker";
-import TopBar from "./TopBar";
+import SideNav from "./SideNav";
+import PipelineBoard from "./PipelineBoard";
 import { useUiStore, type ViewKey, type TabKey } from "@/lib/stores/uiStore";
 import { useToastStore } from "@/lib/stores/toastStore";
 import CallBriefDialog from "./CallBriefDialog";
@@ -182,6 +183,10 @@ const FILTERS: { key: string; label: string; match: (o: Opportunity) => boolean 
   // Awaiting analysis = no verdict yet AND not still ingesting (those live in Ingesting).
   { key: "new", label: "Awaiting analysis", match: (o) => !o.bid_decision && !isIngesting(o) },
 ];
+
+// Status pills the board can show: "all" (every column) or one verdict column. The others
+// (ingesting, processing, capture complete) cut across verdicts, so they fall back to the list.
+const BOARD_STATUSES = new Set(["all", "new", "Watch", "Bid", "No-Bid"]);
 
 // Auth gate: the whole console is behind login. While auth initializes we show a
 // splash; if there's no session we bounce to /auth/login. Console only mounts
@@ -366,6 +371,23 @@ function Console({ user }: { user: User }) {
   const PAGE = 50;
   const [counts, setCounts] = useState<Record<string, number>>({}); // filter-pill counts (server)
   const [decidingId, setDecidingId] = useState<string | null>(null); // row whose verdict is saving
+  // Pipeline layout: the sortable table, or the verdict board. Remembered per browser; the
+  // Console only mounts client-side (behind the auth splash), so reading storage here is safe.
+  const [pipeMode, setPipeModeState] = useState<"list" | "board">(() => {
+    try {
+      return localStorage.getItem("collecct.pipeline.mode") === "board" ? "board" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const setPipeMode = (m: "list" | "board") => {
+    setPipeModeState(m);
+    try {
+      localStorage.setItem("collecct.pipeline.mode", m);
+    } catch {
+      /* not persisted */
+    }
+  };
   const [inFlight, setInFlight] = useState(0); // ingesting+processing (arms the poll)
   const [facetOptions, setFacetOptions] = useState<{ agencies: string[]; naics: string[]; setAsides: string[] }>(
     { agencies: [], naics: [], setAsides: [] },
@@ -406,6 +428,10 @@ function Console({ user }: { user: User }) {
   // change is a pure derivation rather than a second piece of state to keep in sync. An
   // effect that reset it would commit one render at {new params, old window} and fire a
   // request for a page nobody asked for.
+  // The board sets the status per column, so it gets every filter except the status pill.
+  // Memoised: the columns key their "show more" window on this object's identity.
+  const boardParams = useMemo(() => ({ ...params, status: undefined }), [params]);
+
   const [listWindow, setListWindow] = useState({ params, extra: 0 });
   const extra = listWindow.params === params ? listWindow.extra : 0;
   const limit = PAGE + extra;
@@ -1098,20 +1124,19 @@ function Console({ user }: { user: User }) {
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [loadingMore, visible.length, total, params, extra]);
+  // pipeMode: the sentinel unmounts on the board and remounts on the list — re-observe on switch.
+  }, [loadingMore, visible.length, total, params, extra, pipeMode]);
 
   // The open opp's full record (enriched, lazy-loaded). Falls back to the slim list row while
   // the detail fetch is in flight, so the header/title don't flash empty.
   const selected = selectedOpp ?? rows.find((o) => o.id === selectedId) ?? null;
   return (
     <main className="console">
-      <TopBar
+      <SideNav
         user={user}
         isAdmin={isAdmin}
         view={view}
         onNavigate={navigate}
-        onPull={onPullSam}
-        pulling={pulling}
         onSignOut={onSignOut}
       />
       <div className={`workspace ${view === "callplan" ? "" : "no-bidbar"}`}>
@@ -1226,9 +1251,27 @@ function Console({ user }: { user: User }) {
               Opportunities
               <span className="c">{total}</span>
             </h2>
-            <button className="mini-btn" onClick={() => setAddOppOpen(true)}>
-              + Add opportunity
-            </button>
+            <div className="list-head-actions">
+              <div className="seg" role="group" aria-label="Pipeline layout">
+                <button
+                  className={`seg-btn ${pipeMode === "list" ? "on" : ""}`}
+                  aria-pressed={pipeMode === "list"}
+                  onClick={() => setPipeMode("list")}
+                >
+                  List
+                </button>
+                <button
+                  className={`seg-btn ${pipeMode === "board" ? "on" : ""}`}
+                  aria-pressed={pipeMode === "board"}
+                  onClick={() => setPipeMode("board")}
+                >
+                  Board
+                </button>
+              </div>
+              <button className="mini-btn" onClick={() => setAddOppOpen(true)}>
+                + Add opportunity
+              </button>
+            </div>
           </div>
           <input
             className="search"
@@ -1265,6 +1308,28 @@ function Console({ user }: { user: User }) {
             );
           })()}
         </div>
+        {pipeMode === "board" && !BOARD_STATUSES.has(filter) && (
+          <div className="board-note">
+            The board groups by verdict, so this filter shows as a list.
+          </div>
+        )}
+        {pipeMode === "board" && BOARD_STATUSES.has(filter) ? (
+          <PipelineBoard
+            params={boardParams}
+            statusFilter={filter}
+            counts={counts}
+            selectedId={selectedId}
+            decidingId={decidingId}
+            busyLabel={(o) => activityChip(o)?.label ?? null}
+            priColor={priColor}
+            onHover={prefetchOpp}
+            onOpen={(id) => {
+              setSelectedId(id);
+              setTab("info");
+            }}
+            onDecide={onQuickDecision}
+          />
+        ) : (
         <div className="rows">
           <table className="opp-table">
             <thead>
@@ -1425,11 +1490,13 @@ function Console({ user }: { user: User }) {
             <div ref={loadMoreRef} className="load-sentinel" aria-hidden />
           )}
         </div>
+        )}
         {/* The footer is the ONLY thing that moves during a refetch. It is always mounted at
             a fixed height so the rows above it never shift when a fetch starts or ends. */}
         {/* aria-hidden, not aria-live: the in-flight poll re-enters this state every 5s while
             anything is ingesting, and a screen reader announcing "Updating…" twelve times a
             minute is worse than silence. The rows themselves are the accessible signal. */}
+        {!(pipeMode === "board" && BOARD_STATUSES.has(filter)) && (
         <div
           className="flex h-6 shrink-0 items-center justify-center gap-2 text-[11px] text-muted-foreground"
           aria-hidden
@@ -1448,6 +1515,7 @@ function Console({ user }: { user: User }) {
             `${visible.length} of ${total}`
           ) : null}
         </div>
+        )}
       </section>
 
       {/* ---------------- detail (slide-over sheet) ---------------- */}
