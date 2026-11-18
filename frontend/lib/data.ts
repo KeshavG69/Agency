@@ -500,6 +500,7 @@ export interface RequirementItem {
   production?: "write" | "sign" | "price" | "provide";
   gen_status?: "queued" | "writing" | "written" | "failed" | null;
   gen_error?: string | null;
+  chat_status?: "answering" | null; // the writer is answering a question in the document's chat
   gaps?: string[]; // what a person must fill in or check in the draft
   pages?: number;
   done: boolean;
@@ -648,6 +649,35 @@ export async function generatePackage(id: string): Promise<ProposalRequirements>
 
 /** Write or rewrite one document. `note` is what the person wants the writer to know (an answer
  *  from the contracting officer, a correction); it stays on the line for every later rewrite. */
+// ---- the chat beside each drafted document ----
+// step = something the writer did; thinking = why it chose something; ai = what it said.
+export type WriterChatRole = "user" | "step" | "thinking" | "ai";
+export interface WriterChatMessage {
+  id: string;
+  role: WriterChatRole;
+  text: string;
+  by?: string | null;
+  at?: string | null;
+}
+export interface WriterChat {
+  messages: WriterChatMessage[];
+  gen_status?: RequirementItem["gen_status"];
+  chat_status?: "answering" | null;
+  written: boolean;
+}
+
+export async function getWriterChat(id: string, itemId: string): Promise<WriterChat> {
+  const { data } = await apiClient.get(`${reqUrl(id)}/items/${itemId}/chat`);
+  return data;
+}
+
+/** Send one message. The server decides: a question is answered (file untouched), a change
+ *  rewrites the document. Before the first draft every message is an instruction. */
+export async function sendWriterChat(id: string, itemId: string, message: string): Promise<{ intent: "question" | "change" }> {
+  const { data } = await apiClient.post(`${reqUrl(id)}/items/${itemId}/chat`, { message });
+  return data;
+}
+
 export async function writeRequirementItem(id: string, itemId: string, note?: string): Promise<ProposalRequirements> {
   const { data } = await apiClient.post(`${reqUrl(id)}/items/${itemId}/write`, note ? { note } : {});
   return data;
@@ -1030,7 +1060,10 @@ export type ActionKind =
   | "reply_mail"
   // Relationship engine — not tied to a pursuit. `ref_id` is the RelationshipNudge id.
   | "relationship_touch"
-  | "relationship_personal";
+  | "relationship_personal"
+  // Contracts (post-award) — not tied to a pursuit. `ref_id` / `contract_id` is the contract.
+  | "deliverable_due"
+  | "contract_ending";
 export type ActionUrgency = "critical" | "high" | "normal";
 
 export interface ActionItem {
@@ -1048,7 +1081,8 @@ export interface ActionItem {
   infeasible?: boolean; // not enough runway left — leads with Dismiss, not Done
   opportunity_id?: string | null;
   contact_email?: string | null;
-  ref_id?: string | null; // mail-triage card id for `reply_mail`
+  ref_id?: string | null; // mail-triage card id for `reply_mail`; the contract for contract kinds
+  contract_id?: string | null;
   // Folded on server-side so a card renders without a second fetch.
   opportunity_title?: string | null;
   agency?: string | null; // shortened for a headline; `agency_full` keeps the breadcrumb

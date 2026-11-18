@@ -42,7 +42,7 @@ HORIZON_DAYS = 30
 
 # A pursuit in one of these states owes nobody anything. Its open actions are expired.
 TERMINAL_DECISIONS = ("No-Bid",)
-TERMINAL_STAGES = ("Won", "Lost", "Submitted", "No-Bid")
+TERMINAL_STAGES = ("Won", "Lost", "Submitted", "Cancelled", "No-Bid")
 
 # The priority a deferred ("Watch") pursuit must reach before it costs a human a decision.
 #
@@ -523,6 +523,12 @@ def plan_for_org(organization_id: str) -> dict:
 
     replies = _plan_mail_replies(organization_id, today)
     nudges = _plan_relationship_nudges(organization_id, today)
+    contract_work = 0
+    try:
+        contract_work = _plan_contract_work(organization_id, today)
+    except Exception:  # noqa: BLE001 — contracts must never cost an org its pursuit plan
+        logger.exception("contract planning failed for org %s", organization_id)
+    nudges += contract_work  # counted with the other off-chain rows in the totals below
     logger.info(
         "action plan: org %s — %d actions written (%d replies, %d relationship), %d expired",
         organization_id, len(plans) + replies + nudges, replies, nudges, expired,
@@ -603,6 +609,90 @@ def _plan_relationship_nudges(organization_id: str, today: date) -> int:
             "infeasible": False,
         })
     crm.upsert_actions(plans)
+    return len(plans)
+
+
+# A deliverable lands on the list this many days before it's due (sooner if already late).
+DELIVERABLE_RUNWAY_DAYS = 5
+# Contract-end warnings: one card at each threshold, the nearest one reached.
+CONTRACT_END_THRESHOLDS = (120, 60, 30)
+CONTRACT_KINDS = ["deliverable_due", "contract_ending"]
+
+
+def _plan_contract_work(organization_id: str, today: date) -> int:
+    """Off-chain: the work a WON contract owes. Not tied to a pursuit; ref_id = contract id.
+
+    First rolls every recurring deliverable forward (the next few periods always exist), then:
+      * deliverable_due — one card per submission we still owe, from DELIVERABLE_RUNWAY_DAYS
+        before its due date. Sent / under review / accepted / skipped ones are not owed, so
+        their cards auto-close; a rejected one is owed again and comes back.
+      * contract_ending — one card per threshold (120 / 60 / 30 days before the end date).
+    """
+    from client.contract_store import get_contract_store
+
+    store = get_contract_store()
+    store.roll_forward_org(organization_id, today)
+
+    owed = {"not_started", "in_progress", "rejected"}
+    plans: list[dict] = []
+    for c in store.list(organization_id, None, True):
+        cid, name = c["id"], c.get("title") or "a contract"
+        assigned = c.get("assigned_to") or []
+        for d in c.get("deliverables") or []:
+            for s in d.get("submissions") or []:
+                due = _parse_day(s.get("due"))
+                if s.get("status") not in owed or due is None:
+                    continue
+                days = (due - today).days
+                if days > DELIVERABLE_RUNWAY_DAYS:
+                    continue
+                late = days < 0
+                recipient = d.get("recipient") or "the government"
+                what = f"{d.get('title') or 'deliverable'} ({s.get('period')})"
+                plans.append({
+                    "dedupe_key": dedupe_key(organization_id, "deliverable_due", None, s["id"]),
+                    "organization_id": organization_id,
+                    "assigned_to": assigned,
+                    "kind": "deliverable_due",
+                    "opportunity_id": None,
+                    "contact_email": None,
+                    "ref_id": cid,
+                    "title": (f"Revise and resend the {what} to the {recipient}"
+                              if s.get("status") == "rejected"
+                              else f"Send the {what} to the {recipient}"),
+                    "reason": (f"{'Was due' if late else 'Due'} {due:%b} {due.day} on {name}"
+                               + (f" · CDRL {d['cdrl']}" if d.get("cdrl") else "")
+                               + (f" — {-days} day{'s' if days != -1 else ''} late." if late else ".")),
+                    "due_on": today.isoformat(),
+                    "hard_deadline": due.isoformat(),
+                    "urgency": "critical" if late else "high" if days <= 2 else "normal",
+                    "infeasible": False,
+                })
+        end = _parse_day((c.get("pop") or {}).get("end"))
+        if end is not None:
+            left = (end - today).days
+            reached = [t for t in CONTRACT_END_THRESHOLDS if 0 <= left <= t]
+            if reached:
+                t = min(reached)
+                plans.append({
+                    "dedupe_key": dedupe_key(organization_id, "contract_ending", None, f"{cid}:{t}"),
+                    "organization_id": organization_id,
+                    "assigned_to": assigned,
+                    "kind": "contract_ending",
+                    "opportunity_id": None,
+                    "contact_email": None,
+                    "ref_id": cid,
+                    "title": f"{name} ends in {left} day{'s' if left != 1 else ''}",
+                    "reason": (f"The period of performance ends {end:%b} {end.day}, {end.year}. "
+                               "Check for an option to exercise, and line up the recompete."),
+                    "due_on": today.isoformat(),
+                    "hard_deadline": end.isoformat(),
+                    "urgency": "high" if t <= 30 else "normal",
+                    "infeasible": False,
+                })
+    crm = get_crm_store()
+    crm.upsert_actions(plans)
+    crm.close_stale_actions(organization_id, CONTRACT_KINDS, [p["dedupe_key"] for p in plans])
     return len(plans)
 
 

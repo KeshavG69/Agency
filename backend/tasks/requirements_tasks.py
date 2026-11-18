@@ -75,7 +75,9 @@ def read_requirements_task(self, opportunity_id: str, organization_id: str) -> d
         if self.request.retries < self.max_retries:
             logger.warning("Requirements read failed for %s, retrying: %s", opportunity_id, exc)
             raise self.retry(exc=exc)
-        store.mark_failed(organization_id, opportunity_id, f"Couldn't read the requirements: {exc}")
+        # Plain text only: this message is shown in the browser. The raw error is logged.
+        logger.exception("Requirements read failed for good for %s", opportunity_id)
+        store.mark_failed(organization_id, opportunity_id, "Couldn't read the requirements. Try again.")
         return {"opportunity_id": opportunity_id, "status": "failed"}
     store.save_outline(organization_id, opportunity_id, outline, {
         "read": files.read, "not_read": files.not_read,

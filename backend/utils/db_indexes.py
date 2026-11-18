@@ -102,6 +102,20 @@ _INDEXES: list[tuple[str, list, dict]] = [
     ("actions", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING),
                  ("status", ASCENDING)], {}),
 
+    # ---- writer chat ---------------------------------------------------------------
+    # One thread per checklist document, read oldest-first and polled with `_id > after`.
+    ("writer_threads", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING),
+                        ("item_id", ASCENDING), ("_id", ASCENDING)], {}),
+
+    # ---- contracts -----------------------------------------------------------------
+    # One contract per won bid: Won is idempotent through this. PARTIAL, not sparse — a sparse
+    # COMPOUND index still indexes documents missing opportunity_id (organization_id is
+    # present), so two hand-added contracts in one org would collide on (org, null).
+    ("contracts", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING)],
+     {"unique": True, "partialFilterExpression": {"opportunity_id": {"$type": "string"}}}),
+    # The list: an org's contracts, most recently changed first.
+    ("contracts", [("organization_id", ASCENDING), ("updated_at", DESCENDING)], {}),
+
     # One checklist per opportunity.
     ("proposal_requirements", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING)], {"unique": True}),
     ("capability_matrices", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING)], {"unique": True}),

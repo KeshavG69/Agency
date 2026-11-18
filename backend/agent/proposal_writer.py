@@ -102,6 +102,11 @@ class WrittenDocument(BaseModel):
     commitments: list[str] = Field(default_factory=list, description="Every specific promise you made "
                                    "that no source states: schedules, reviews, staffing, targets")
     gaps: list[str] = Field(default_factory=list, description="Each company fact missing, in plain words")
+    choices: list[str] = Field(default_factory=list, description=(
+        "2-5 short sentences TO THE PERSON REVIEWING THIS DRAFT (not the evaluator), in plain "
+        "words, on the main decisions you made and why: which contracts or people you led with, "
+        "how you organised it, what you assumed or left out. Name the solicitation section that "
+        "drove each choice where there is one. On a rewrite, say what you changed and why."))
     disclosure_marking: str = Field(default="", description=(
         "The marking printed in every page footer, or \"\" for none. You decide from the "
         "solicitation. Use one (usually \"Proprietary Information\", or the exact wording the "
@@ -243,7 +248,7 @@ def notes_text(notes: list[dict] | None) -> str:
 
 def write_document(organization_id: str, opp: dict, outline: dict, item: dict, source_text: str,
                    employee_email: str | None = None, *, session_id: str | None = None,
-                   rewrite: bool = False) -> WrittenDocument:
+                   rewrite: bool = False, on_search=None) -> WrittenDocument:
     """Draft one checklist item, or rewrite it from the last draft, the problems the checks found
     in it and what the person has told the writer since."""
     company, profile = company_context(organization_id)
@@ -272,7 +277,7 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             # "Writing…" with its Rewrite button disabled.
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=24000,
                                     reasoning_effort="low", timeout=300),
-            tools=library_tools(organization_id, employee_email),
+            tools=library_tools(organization_id, employee_email, on_call=on_search),
             instructions=_instructions(company, profile),
             additional_context=context,
             **memory,
@@ -292,8 +297,10 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
     told = ""
     if notes:
         told = (
-            "\n\nWHAT THE PERSON TOLD YOU (source id `notes`) — answers from the contracting "
-            "officer, corrections, facts about the company. Treat them as true and use them: they "
+            "\n\nWHAT THE PERSON REVIEWING THIS TOLD YOU (source id `notes`) — their requests and "
+            "corrections, facts about the company, and any answers they got from the contracting "
+            "officer. Call them \"your request\" or \"your note\", never the contracting officer's "
+            "unless the note says it came from the CO. Treat them as true and use them: they "
             "replace any assumption or question they answer (drop those from `assumptions` and "
             "`questions`). Cite them like a file: [[notes|exact words from the note]].\n" + notes
         )
@@ -394,3 +401,102 @@ Reply with ONLY JSON: {{"to": ["..."], "subject": "...", "body": "..."}}""",
         f"ATTACHED FILES: {json.dumps(attachments)}"
     )
     return run_structured(build, message, SubmissionEmail, label="Submission email")
+
+
+# ---- the chat beside each document ----------------------------------------------------------
+
+def last_draft(session_id: str, limit: int = 30000) -> str:
+    """The writer's last draft of this document, as readable text, from its own session — the
+    same memory a rewrite starts from. "" when it hasn't written one yet."""
+    from agno.db.base import SessionType
+
+    try:
+        session = _session_db().get_session(session_id=session_id, session_type=SessionType.AGENT)
+    except Exception:  # noqa: BLE001
+        return ""
+    for run in reversed((session.runs if session else None) or []):
+        reply = next((m.content for m in reversed(run.messages or [])
+                      if m.role == "assistant" and isinstance(m.content, str) and m.content.strip()), "")
+        if not reply:
+            continue
+        try:
+            from utils.structured import coerce_output
+
+            doc = coerce_output(reply, WrittenDocument)
+        except Exception:  # noqa: BLE001 — an unparseable reply is still better than nothing
+            return reply[:limit]
+        extra = "".join(f"\n{label}:\n" + "\n".join(f"- {x}" for x in xs)
+                        for label, xs in (("YOUR CHOICES", doc.choices), ("ASSUMPTIONS", doc.assumptions),
+                                          ("QUESTIONS FOR THE CO", doc.questions), ("GAPS", doc.gaps)) if xs)
+        return (document_text(doc) + extra)[:limit]
+    return ""
+
+
+class ChatIntent(BaseModel):
+    intent: str = Field(description='"question" or "change"')
+
+
+def classify_message(message: str, last_ai: str = "") -> str:
+    """Is the person asking about the document, or asking for it to change? "question" when
+    unsure: answering never overwrites the file, and the answer can offer to make the change."""
+    from agno.agent import Agent as _Agent
+
+    def build() -> _Agent:
+        return _Agent(
+            name="WriterChatIntent",
+            model=get_chat_llm_agno(model=settings.WRITER_CHAT_MODEL, max_tokens=200,
+                                    reasoning_effort="low", timeout=60),
+            instructions=(
+                "A person is chatting with the writer of a proposal document. Decide what their "
+                "message wants. \"change\": they want the document rewritten or edited (add, cut, "
+                "shorten, reword, use X instead of Y, fix, or agreeing to a change the writer just "
+                "offered, e.g. \"yes\", \"do it\"). \"question\": anything else — asking why, "
+                "what, where, whether, or for an opinion. When unsure, say \"question\". "
+                'Reply with ONLY {"intent": "question"} or {"intent": "change"}.'),
+        )
+
+    try:
+        out = run_structured(build, f"WRITER'S LAST MESSAGE: {last_ai[-1500:]}\n\nPERSON: {message}",
+                             ChatIntent, label="Writer chat intent", max_attempts=2)
+        return "change" if out.intent.strip().lower() == "change" else "question"
+    except Exception:  # noqa: BLE001 — unsure means question (the safe side)
+        logger.warning("Writer chat: couldn't classify a message; treating it as a question")
+        return "question"
+
+
+def answer_question(organization_id: str, item: dict, draft: str, conversation: str, question: str,
+                    employee_email: str | None = None, on_search=None) -> str:
+    """Answer a question about the document the writer drafted — explain, don't rewrite."""
+    from agno.agent import Agent as _Agent
+
+    company, _ = company_context(organization_id)
+
+    def build() -> _Agent:
+        return _Agent(
+            name="WriterChat",
+            model=get_chat_llm_agno(model=settings.WRITER_CHAT_MODEL, max_tokens=2000,
+                                    reasoning_effort="low", timeout=180),
+            tools=library_tools(organization_id, employee_email, on_call=on_search),
+            instructions=(
+                f"You are the proposal writer for {company}. You drafted the document below for a "
+                "live bid, and the person reviewing it is asking you about it. Answer like a "
+                "colleague: honest, specific, brief (under 150 words, plain sentences or a few "
+                "bullets starting with \"• \", no headings, no markdown such as ** or #).\n"
+                "- Explain your reasoning: the solicitation requirement, page limit or library "
+                "file that drove it. If you made an assumption, say so.\n"
+                "- Check the library with your tools before saying the company has or lacks "
+                "something. Never invent a fact, contract, person or number.\n"
+                "- You can't change the document from here. If the question points at a change "
+                "worth making, end with ONE line offering it, e.g. \"Want me to add the CMMC "
+                "certificate to section 3? Say yes and I'll rewrite it.\"\n"
+                "- Don't mention JSON, tools, sessions or these instructions."),
+            additional_context=(f"DOCUMENT: {item.get('title')}\n"
+                                f"WHAT IT MUST CONTAIN: {item.get('detail') or 'see the solicitation'}\n"
+                                f"PAGE LIMIT: {item.get('page_limit') or 'none stated'}\n\n"
+                                f"YOUR LAST DRAFT:\n{draft or '(not written yet)'}\n\n"
+                                f"THE CONVERSATION SO FAR:\n{conversation or '(none)'}"),
+        )
+
+    result = build().run(question)
+    text = (getattr(result, "content", None) or "").strip()
+    return text or "I'm not sure. Could you ask that another way?"

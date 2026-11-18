@@ -48,6 +48,9 @@ ActionKind = Literal[
     # one tap; ref_id points at the RelationshipNudge that carries the draft + its evidence.
     "relationship_touch",     # a warm contact has gone quiet past its cadence
     "relationship_personal",  # a live personal hook worth pulling (golf, family, a date)
+    # Contracts (post-award) — NOT tied to a pursuit. ref_id is the CONTRACT id.
+    "deliverable_due",  # one submission of a contract deliverable is coming due (or overdue)
+    "contract_ending",  # the period of performance ends in 120 / 60 / 30 days
 ]
 
 # critical = we are past the point this step should have been done

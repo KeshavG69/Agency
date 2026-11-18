@@ -132,6 +132,32 @@ def _decorate(crm, organization_id: str, rows: list[dict]) -> list[dict]:
         # had already rolled over. One number, one source.
         r["closes_in_days"] = _days_to(r.get("hard_deadline"))
         out.append(r)
+
+    # Contract work has no pursuit; its subject is the contract (ref_id). Same one-query rule.
+    contract_rows = [r for r in out if r.get("kind") in ("deliverable_due", "contract_ending")]
+    if contract_rows:
+        from bson import ObjectId
+        from bson.errors import InvalidId
+        from client.contract_store import get_contract_store
+
+        oids = []
+        for r in contract_rows:
+            try:
+                oids.append(ObjectId(r.get("ref_id")))
+            except (InvalidId, TypeError):
+                pass
+        found = {
+            str(c["_id"]): c
+            for c in get_contract_store().contracts.find(
+                {"_id": {"$in": oids}, "organization_id": organization_id}, {"title": 1, "agency": 1}
+            )
+        }
+        for r in contract_rows:
+            c = found.get(r.get("ref_id") or "") or {}
+            r["opportunity_title"] = c.get("title")
+            r["agency"] = _agency_label(c)
+            r["agency_full"] = c.get("agency")
+            r["contract_id"] = r.get("ref_id")
     return out
 
 

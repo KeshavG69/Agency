@@ -102,9 +102,22 @@ def find_resumes(query: str, organization_id: str, employee_email: str | None = 
                   lambda p: not needle or needle in (p.get("clearance") or "").lower())[:limit]
 
 
-def library_tools(organization_id: str | None, employee_email: str | None) -> list[Callable]:
-    """The three tools, bound to one org + one employee, ready to hand to an Agno agent."""
+def library_tools(organization_id: str | None, employee_email: str | None,
+                  on_call: Callable[[str, str, int], None] | None = None) -> list[Callable]:
+    """The three tools, bound to one org + one employee, ready to hand to an Agno agent.
+
+    `on_call(kind, query, results)` is told about every search as it finishes — the writer's
+    chat shows it as a step ("Searched your past performance for …: 3 contracts"). It can never
+    break a search: a failing callback is ignored."""
     org = organization_id or ""
+
+    def _told(kind: str, query: str, raw: str) -> str:
+        if on_call:
+            try:
+                on_call(kind, query, len(json.loads(raw)))
+            except Exception:  # noqa: BLE001 — reporting is a courtesy, the search is the job
+                pass
+        return raw
 
     def find_past_performance_tool(query: str, agency: str = "", min_value_usd: float = 0) -> str:
         """Find contracts our company has PERFORMED that match `query` (e.g. "cloud migration
@@ -113,15 +126,17 @@ def library_tools(organization_id: str | None, employee_email: str | None) -> li
         agency, contract number, value, dates, scope and customer POC where the document states
         them, the `evidence` quote each fact came from, and its source file. Cite these — never
         describe past performance that is not in a result. Returns [] if nothing matches."""
-        return json.dumps(find_past_performance(query, org, employee_email, agency or None,
-                                                min_value_usd or None), default=str)
+        return _told("past_performance", query, json.dumps(
+            find_past_performance(query, org, employee_email, agency or None, min_value_usd or None),
+            default=str))
 
     def find_resumes_tool(query: str, clearance: str = "") -> str:
         """Find PEOPLE on our team from their resumes that match `query` (e.g. "program manager
         with PMP", "cloud architect AWS"). Optional `clearance` filter (e.g. "Secret", "Top
         Secret"). Each result has name, role, years of experience, clearance, certifications,
         education, skills, the evidence quotes and the source file. Returns [] if nothing matches."""
-        return json.dumps(find_resumes(query, org, employee_email, clearance or None), default=str)
+        return _told("resumes", query,
+                     json.dumps(find_resumes(query, org, employee_email, clearance or None), default=str))
 
     def search_library_tool(query: str, category: str = "") -> str:
         """Search INSIDE the company's documents for passages about `query` — methodology,
@@ -134,7 +149,8 @@ def library_tools(organization_id: str | None, employee_email: str | None) -> li
 
         skip = generated_item_ids()
         found = search_passages(query, org, employee_email, [category] if category else None)
-        return json.dumps([p for p in found if p.get("id") not in skip], default=str)
+        return _told("library", query,
+                     json.dumps([p for p in found if p.get("id") not in skip], default=str))
 
     return [find_past_performance_tool, find_resumes_tool, search_library_tool]
 

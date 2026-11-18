@@ -18,6 +18,7 @@ import {
 } from "@/lib/data";
 import { todayPlanQuery, queryKeys } from "@/lib/queries";
 import { useToastStore } from "@/lib/stores/toastStore";
+import { useUiStore } from "@/lib/stores/uiStore";
 
 /**
  * Today — the landing view.
@@ -148,6 +149,14 @@ export default function TodayView({
       // Opens the drafted outreach; the card STAYS until the rep sends or dismisses in the
       // dialog (which closes the paired action server-side). ref_id is the nudge id.
       onOpenNudge: (a) => a.ref_id && setOpenNudgeId(a.ref_id),
+      // Opens the contract; the card stays until the deliverable is sent (then it closes
+      // itself) or the rep ticks it off.
+      onOpenContract: (a) => {
+        const id = a.contract_id ?? a.ref_id;
+        if (!id) return;
+        useUiStore.getState().setOpenContractId(id);
+        useUiStore.getState().setView("contracts");
+      },
     }),
     [act, close, onPrepCall, onOpenDocuments, onOpenOpportunity, onOpenRequirements, onOpenMail],
   );

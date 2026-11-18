@@ -17,6 +17,7 @@ const GLYPHS: Record<ViewKey, ReactNode> = {
     <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8" />
   ),
   documents: <path d="M4 19.5A2.5 2.5 0 016.5 17H20V3H6.5A2.5 2.5 0 004 5.5zM4 19.5A2.5 2.5 0 006.5 22H20v-5" />,
+  contracts: <path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8zM14 3v5h5M9 13h6M9 17h4" />,
   org: (
     <path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M9 17h1M14 17h1" />
   ),
@@ -37,6 +38,7 @@ const GROUPS: { label: string; items: { key: ViewKey; label: string; admin?: boo
     items: [
       { key: "pipeline", label: "Pipeline" },
       { key: "callplan", label: "Call Plan" },
+      { key: "contracts", label: "Contracts" },
     ],
   },
   {

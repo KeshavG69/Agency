@@ -16,6 +16,7 @@ export type ViewKey =
   | "dashboard"
   | "pipeline"
   | "callplan"
+  | "contracts"
   | "contacts"
   | "documents"
   | "org";
@@ -43,6 +44,11 @@ interface UiStore {
   // a different view entirely.
   prepCallFor: string | null;
   setPrepCallFor: (id: string | null) => void;
+
+  // The contract open in the Contracts view (null = the list). Here, not local state, so a
+  // won bid's page can send you straight to its contract.
+  openContractId: string | null;
+  setOpenContractId: (id: string | null) => void;
 
   // One-off modals mounted at the shell level.
   spPickerOpen: boolean; // SharePoint folder picker
@@ -74,6 +80,7 @@ const INITIAL = {
   tab: "info" as TabKey,
   detailWidth: null,
   prepCallFor: null,
+  openContractId: null,
   spPickerOpen: false,
   addOppOpen: false,
   reviewOpen: false,
@@ -90,6 +97,7 @@ export const useUiStore = create<UiStore>((set) => ({
   setDetailWidth: (detailWidth) => set({ detailWidth }),
 
   setPrepCallFor: (prepCallFor) => set({ prepCallFor }),
+  setOpenContractId: (openContractId) => set({ openContractId }),
 
   setSpPickerOpen: (spPickerOpen) => set({ spPickerOpen }),
   setAddOppOpen: (addOppOpen) => set({ addOppOpen }),

@@ -13,6 +13,7 @@ from routers import (
     capability,
     composio,
     contacts,
+    contracts,
     documents,
     ingestion,
     intelligence,
@@ -133,6 +134,7 @@ app.include_router(calls.router)
 app.include_router(actions.router)
 app.include_router(composio.router)
 app.include_router(contacts.router)
+app.include_router(contracts.router)
 app.include_router(intelligence.router)
 app.include_router(sharepoint.router)
 app.include_router(library.router)

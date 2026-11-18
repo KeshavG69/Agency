@@ -19,7 +19,7 @@ from pymongo import ReturnDocument, UpdateOne
 from pymongo.errors import DuplicateKeyError
 
 from client.mongo import mongo_db, together
-from models.opportunity import Opportunity
+from models.opportunity import OUTCOME_STAGES, Opportunity
 from models.verdict import AnalystVerdict
 
 
@@ -383,7 +383,9 @@ class CRMStore:
             }},
         )
         res = self.opps.update_one(
-            {"_id": oid, "decision_overridden": {"$ne": True}},
+            # A recorded outcome (Submitted / Won / Lost / Cancelled) is a human fact about the
+            # bid, not a judgement the Analyst may revise — a re-check must not un-win it.
+            {"_id": oid, "decision_overridden": {"$ne": True}, "stage": {"$nin": list(OUTCOME_STAGES)}},
             {"$set": {"bid_decision": verdict.bid_decision, "stage": verdict.recommended_stage}},
         )
         return res.matched_count == 0
@@ -397,17 +399,46 @@ class CRMStore:
         Stamps `analyzed_at` so the Analyst batch won't clobber the manual call, and
         flags `decision_overridden` for the UI. Org-scoped: only the owning org can set it.
         """
+        new_stage = self._DECISION_STAGE.get(decision, "Discover")
+        # Pipeline-form update so the stage can be conditional in ONE write: a pursuit with a
+        # recorded outcome keeps it (flipping Bid -> Watch on a won bid, or dragging its card on
+        # the board, must not quietly un-win it). Clearing an outcome is set_outcome's job.
         res = self.opps.update_one(
             {"_id": ObjectId(opportunity_id), "organization_id": organization_id},
-            {"$set": {
+            [{"$set": {
                 "bid_decision": decision,
-                "stage": self._DECISION_STAGE.get(decision, "Discover"),
+                "stage": {"$cond": [{"$in": ["$stage", list(OUTCOME_STAGES)]}, "$stage", new_stage]},
                 "decision_overridden": True,
                 "decision_overridden_at": _utc_now(),
                 "analyzed_at": _utc_now(),
-            }},
+            }}],
         )
         return res.matched_count > 0
+
+    def set_outcome(self, opportunity_id: str, organization_id: str, outcome: str | None) -> dict | None:
+        """Record what happened to the bid (Submitted / Won / Lost / Cancelled), or clear it with
+        None — the stage then goes back to what the current verdict implies. Returns the updated
+        opportunity (slim), or None when it isn't this org's. Org-scoped."""
+        opp = self.opps.find_one(
+            {"_id": ObjectId(opportunity_id), "organization_id": organization_id},
+            {"bid_decision": 1},
+        )
+        if opp is None:
+            return None
+        stage = outcome or self._DECISION_STAGE.get(opp.get("bid_decision") or "", "Discover")
+        now = _utc_now()
+        update: dict = {"$set": {"stage": stage, "stage_changed_at": now}}
+        if outcome:
+            update["$set"]["outcome_at"] = now
+        else:
+            update["$unset"] = {"outcome_at": ""}
+        doc = self.opps.find_one_and_update(
+            {"_id": ObjectId(opportunity_id), "organization_id": organization_id},
+            update,
+            projection=SLIM_PROJECTION,
+            return_document=ReturnDocument.AFTER,
+        )
+        return _serialize(doc) if doc else None
 
     def set_sharepoint_folder(self, opportunity_id: str, organization_id: str, folder: dict) -> bool:
         """Record the SharePoint Bid folder pointer (drive/item/web_url/subfolders) on the opp."""
@@ -1418,6 +1449,18 @@ class CRMStore:
         self.opps.update_one(
             {"_id": ObjectId(opportunity_id)}, {"$set": {"capture_reviewed_at": _utc_now()}}
         )
+
+    def close_stale_actions(self, organization_id: str, kinds: list[str], live_keys: list[str]) -> int:
+        """Auto-close open/snoozed actions of `kinds` the planner no longer asks for (e.g. a
+        deliverable that has since been sent). Auto-completed, so it comes back if the state
+        regresses (a sent report is marked rejected)."""
+        res = self.actions.update_many(
+            {"organization_id": organization_id, "kind": {"$in": kinds},
+             "status": {"$in": ["open", "snoozed"]}, "dedupe_key": {"$nin": live_keys}},
+            {"$set": {"status": "done", "auto_completed": True, "completed_at": _utc_now(),
+                      "updated_at": _utc_now()}},
+        )
+        return res.modified_count
 
     def unsnooze_due_actions(self, organization_id: str) -> int:
         """Snoozed actions whose day has arrived come back onto the list."""
