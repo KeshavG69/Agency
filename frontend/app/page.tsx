@@ -65,7 +65,11 @@ import AddOpportunityModal from "./AddOpportunityModal";
 import AssignModal from "./AssignModal";
 import ContactReviewModal from "./ContactReviewModal";
 import SharePointFolderPicker from "./SharePointFolderPicker";
-import TopBar from "./TopBar";
+import SideNav from "./SideNav";
+import PipelineBoard from "./PipelineBoard";
+import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
+import ContractsView from "./ContractsView";
+import { OUTCOMES, type Outcome, contractForOpportunityQuery, setOpportunityOutcome } from "@/lib/contracts";
 import { useUiStore, type ViewKey, type TabKey } from "@/lib/stores/uiStore";
 import { useToastStore } from "@/lib/stores/toastStore";
 import CallBriefDialog from "./CallBriefDialog";
@@ -182,6 +186,10 @@ const FILTERS: { key: string; label: string; match: (o: Opportunity) => boolean 
   // Awaiting analysis = no verdict yet AND not still ingesting (those live in Ingesting).
   { key: "new", label: "Awaiting analysis", match: (o) => !o.bid_decision && !isIngesting(o) },
 ];
+
+// Status pills the board can show: "all" (every column) or one verdict column. The others
+// (ingesting, processing, capture complete) cut across verdicts, so they fall back to the list.
+const BOARD_STATUSES = new Set(["all", "new", "Watch", "Bid", "No-Bid"]);
 
 // Auth gate: the whole console is behind login. While auth initializes we show a
 // splash; if there's no session we bounce to /auth/login. Console only mounts
@@ -366,6 +374,23 @@ function Console({ user }: { user: User }) {
   const PAGE = 50;
   const [counts, setCounts] = useState<Record<string, number>>({}); // filter-pill counts (server)
   const [decidingId, setDecidingId] = useState<string | null>(null); // row whose verdict is saving
+  // Pipeline layout: the sortable table, or the verdict board. Remembered per browser; the
+  // Console only mounts client-side (behind the auth splash), so reading storage here is safe.
+  const [pipeMode, setPipeModeState] = useState<"list" | "board">(() => {
+    try {
+      return localStorage.getItem("collecct.pipeline.mode") === "board" ? "board" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const setPipeMode = (m: "list" | "board") => {
+    setPipeModeState(m);
+    try {
+      localStorage.setItem("collecct.pipeline.mode", m);
+    } catch {
+      /* not persisted */
+    }
+  };
   const [inFlight, setInFlight] = useState(0); // ingesting+processing (arms the poll)
   const [facetOptions, setFacetOptions] = useState<{ agencies: string[]; naics: string[]; setAsides: string[] }>(
     { agencies: [], naics: [], setAsides: [] },
@@ -406,6 +431,10 @@ function Console({ user }: { user: User }) {
   // change is a pure derivation rather than a second piece of state to keep in sync. An
   // effect that reset it would commit one render at {new params, old window} and fire a
   // request for a page nobody asked for.
+  // The board sets the status per column, so it gets every filter except the status pill.
+  // Memoised: the columns key their "show more" window on this object's identity.
+  const boardParams = useMemo(() => ({ ...params, status: undefined }), [params]);
+
   const [listWindow, setListWindow] = useState({ params, extra: 0 });
   const extra = listWindow.params === params ? listWindow.extra : 0;
   const limit = PAGE + extra;
@@ -932,6 +961,27 @@ function Console({ user }: { user: User }) {
     }
   };
 
+  // Record what happened to a bid (Submitted / Won / Lost / Cancelled), or clear it. Not
+  // optimistic: Won creates a contract server-side, and the pane should only say "Won" once
+  // that is true. Returns the contract id when one exists, so the pane can link to it.
+  const onSetOutcome = async (id: string, outcome: Outcome | null): Promise<string | null> => {
+    setError(null);
+    try {
+      const r = await setOpportunityOutcome(id, outcome);
+      patchRow(id, { stage: r.stage });
+      setSelectedOpp((prev) => (prev && prev.id === id ? { ...prev, stage: r.stage } : prev));
+      void cache.opportunity(id);
+      void qc.invalidateQueries({ queryKey: ["contracts"] });
+      if (outcome === "Won") pushToast("Marked Won. Its contract is ready in Contracts.");
+      return r.contract_id;
+    } catch (e) {
+      const r = (e as { response?: { status?: number; data?: { detail?: unknown } } }).response;
+      const d = r?.data?.detail;
+      setError(r?.status && r.status < 500 && typeof d === "string" ? d : "Couldn't save the outcome. Please try again.");
+      return null;
+    }
+  };
+
   /**
    * Set a verdict straight from a list row. Wraps the same optimistic path the detail sheet
    * uses, so a decision made here and one made there behave identically; the only addition
@@ -1098,20 +1148,19 @@ function Console({ user }: { user: User }) {
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [loadingMore, visible.length, total, params, extra]);
+  // pipeMode: the sentinel unmounts on the board and remounts on the list — re-observe on switch.
+  }, [loadingMore, visible.length, total, params, extra, pipeMode]);
 
   // The open opp's full record (enriched, lazy-loaded). Falls back to the slim list row while
   // the detail fetch is in flight, so the header/title don't flash empty.
   const selected = selectedOpp ?? rows.find((o) => o.id === selectedId) ?? null;
   return (
     <main className="console">
-      <TopBar
+      <SideNav
         user={user}
         isAdmin={isAdmin}
         view={view}
         onNavigate={navigate}
-        onPull={onPullSam}
-        pulling={pulling}
         onSignOut={onSignOut}
       />
       <div className={`workspace ${view === "callplan" ? "" : "no-bidbar"}`}>
@@ -1201,6 +1250,10 @@ function Console({ user }: { user: User }) {
           )}
           <SharePointGraph isAdmin={isAdmin} />
         </section>
+      ) : view === "contracts" ? (
+        <section className="graph-pane">
+          <ContractsView />
+        </section>
       ) : view === "org" ? (
         <section className="graph-pane">
           <OrgPanel meEmail={user.email} isAdmin={isAdmin} />
@@ -1226,9 +1279,27 @@ function Console({ user }: { user: User }) {
               Opportunities
               <span className="c">{total}</span>
             </h2>
-            <button className="mini-btn" onClick={() => setAddOppOpen(true)}>
-              + Add opportunity
-            </button>
+            <div className="list-head-actions">
+              <div className="seg" role="group" aria-label="Pipeline layout">
+                <button
+                  className={`seg-btn ${pipeMode === "list" ? "on" : ""}`}
+                  aria-pressed={pipeMode === "list"}
+                  onClick={() => setPipeMode("list")}
+                >
+                  List
+                </button>
+                <button
+                  className={`seg-btn ${pipeMode === "board" ? "on" : ""}`}
+                  aria-pressed={pipeMode === "board"}
+                  onClick={() => setPipeMode("board")}
+                >
+                  Board
+                </button>
+              </div>
+              <button className="mini-btn" onClick={() => setAddOppOpen(true)}>
+                + Add opportunity
+              </button>
+            </div>
           </div>
           <input
             className="search"
@@ -1265,6 +1336,28 @@ function Console({ user }: { user: User }) {
             );
           })()}
         </div>
+        {pipeMode === "board" && !BOARD_STATUSES.has(filter) && (
+          <div className="board-note">
+            The board groups by verdict, so this filter shows as a list.
+          </div>
+        )}
+        {pipeMode === "board" && BOARD_STATUSES.has(filter) ? (
+          <PipelineBoard
+            params={boardParams}
+            statusFilter={filter}
+            counts={counts}
+            selectedId={selectedId}
+            decidingId={decidingId}
+            busyLabel={(o) => activityChip(o)?.label ?? null}
+            priColor={priColor}
+            onHover={prefetchOpp}
+            onOpen={(id) => {
+              setSelectedId(id);
+              setTab("info");
+            }}
+            onDecide={onQuickDecision}
+          />
+        ) : (
         <div className="rows">
           <table className="opp-table">
             <thead>
@@ -1425,11 +1518,13 @@ function Console({ user }: { user: User }) {
             <div ref={loadMoreRef} className="load-sentinel" aria-hidden />
           )}
         </div>
+        )}
         {/* The footer is the ONLY thing that moves during a refetch. It is always mounted at
             a fixed height so the rows above it never shift when a fetch starts or ends. */}
         {/* aria-hidden, not aria-live: the in-flight poll re-enters this state every 5s while
             anything is ingesting, and a screen reader announcing "Updating…" twelve times a
             minute is worse than silence. The rows themselves are the accessible signal. */}
+        {!(pipeMode === "board" && BOARD_STATUSES.has(filter)) && (
         <div
           className="flex h-6 shrink-0 items-center justify-center gap-2 text-[11px] text-muted-foreground"
           aria-hidden
@@ -1448,6 +1543,7 @@ function Console({ user }: { user: User }) {
             `${visible.length} of ${total}`
           ) : null}
         </div>
+        )}
       </section>
 
       {/* ---------------- detail (slide-over sheet) ---------------- */}
@@ -1515,6 +1611,7 @@ function Console({ user }: { user: User }) {
             onAssign={(ids) => onAssign(selected.id, ids)}
             onApproveCapture={() => onApproveCapture(selected.id)}
             onSetDecision={(d) => onSetDecision(selected.id, d)}
+            onSetOutcome={(o) => onSetOutcome(selected.id, o)}
             outreachBusy={outreachBusy === selected.id}
             onRunOutreach={() => onRunOutreach(selected.id)}
             outreachOne={outreachOne}
@@ -1856,6 +1953,7 @@ function Detail({
   onAssign,
   onApproveCapture,
   onSetDecision,
+  onSetOutcome,
   outreachBusy,
   onRunOutreach,
   outreachOne,
@@ -1869,6 +1967,7 @@ function Detail({
   onAssign: (userIds: string[]) => void;
   onApproveCapture: () => void;
   onSetDecision: (d: BidDecision) => void;
+  onSetOutcome: (o: Outcome | null) => Promise<string | null>;
   outreachBusy: boolean;
   onRunOutreach: () => void;
   outreachOne: string | null;
@@ -1894,7 +1993,7 @@ function Detail({
   const capGaps = useQuery(capabilityQuery(opp.id)).data?.stats?.gaps;
 
   const tabs: { key: TabKey; label: string; count?: number | string }[] = [
-    { key: "info", label: "Information" },
+    { key: "info", label: "Overview" },
     {
       key: "requirements",
       label: "Requirements",
@@ -1909,127 +2008,129 @@ function Detail({
     { key: "agent", label: "Agent" },
   ];
 
+  const due = dueLabel(opp.response_deadline);
+  const assigned = opp.assigned_to ?? [];
+  const folderUrl = opp.sharepoint_folder?.web_url ?? null;
+
   return (
-    <>
-      <div className="detail-head">
-        <div className="dh-top">
-          <div>
-            <h1>{opp.title}</h1>
-            <div className="dh-sub">
-              {opp.agency && <span>{opp.agency}</span>}
-              {opp.solicitation_number && (
-                <>
-                  <span className="sep">·</span>
-                  <span className="sol">{opp.solicitation_number}</span>
-                </>
-              )}
-              {opp.set_aside && (
-                <>
-                  <span className="sep">·</span>
-                  <span>{opp.set_aside}</span>
-                </>
-              )}
-              {/* The verdict is stated ONCE. When there is one, the Decision control below
-                  says it and lets you change it, so repeating it as a badge here was the
-                  same word twice — and its separator was printed unconditionally, leaving a
-                  stray "·" floating on its own line whenever the fields above it were
-                  absent. The badge now appears only for the state the control cannot
-                  express: no verdict yet. */}
-              {!opp.bid_decision && (
-                <>
-                  <span className="sep">·</span>
-                  <span className="badge none">Unanalyzed</span>
-                </>
-              )}
-            </div>
-          </div>
-          {opp.priority_score != null && (
-            <div className="verdict-card">
-              <div className="vp" style={{ color: priInk(opp.priority_score) }}>
-                {opp.priority_score}
+    <RecordLayout
+      sections={tabs}
+      active={tab}
+      onSelect={setTab}
+      header={
+        <div className="detail-head record-head">
+          <div className="dh-top">
+            <div>
+              <h1>{opp.title}</h1>
+              <div className="dh-sub">
+                {opp.agency && <span>{opp.agency}</span>}
+                {opp.solicitation_number && (
+                  <>
+                    <span className="sep">·</span>
+                    <span className="sol">{opp.solicitation_number}</span>
+                  </>
+                )}
+                {opp.set_aside && (
+                  <>
+                    <span className="sep">·</span>
+                    <span>{opp.set_aside}</span>
+                  </>
+                )}
+                {/* No verdict yet is the one state the Decision card can't express. */}
+                {!opp.bid_decision && (
+                  <>
+                    <span className="sep">·</span>
+                    <span className="badge none">Unanalyzed</span>
+                  </>
+                )}
               </div>
-              <div className="vl">Priority</div>
             </div>
-          )}
-        </div>
-
-        {/* Manual override of the verdict */}
-        <div className="decision-toggle">
-          <span className="dt-label">Decision</span>
-          {(["Bid", "Watch", "No-Bid"] as BidDecision[]).map((d) => (
-            <button
-              key={d}
-              className={`dt-btn ${opp.bid_decision === d ? `on ${badgeClass(d)}` : ""}`}
-              onClick={() => onSetDecision(d)}
-              disabled={opp.bid_decision === d}
-              title={`Mark as ${d}`}
-            >
-              {d}
-            </button>
-          ))}
-          {opp.decision_overridden && <span className="dt-manual">set manually</span>}
-        </div>
-
-        {/* Assign to members — admin only (PriceIQ-style share modal) */}
-        {isAdmin && (
-          <div className="decision-toggle">
-            <span className="dt-label">Members</span>
-            <button className="dt-btn" onClick={() => setAssignOpen(true)}>
-              {(opp.assigned_to ?? []).length > 0
-                ? `Assigned · ${(opp.assigned_to ?? []).length}`
-                : "Assign…"}
-            </button>
-            {(opp.assigned_to ?? []).length === 0 && (
-              <span className="dt-manual">unassigned · open to all</span>
+            {opp.priority_score != null && (
+              <div className="verdict-card">
+                <div className="vp" style={{ color: priInk(opp.priority_score) }}>
+                  {opp.priority_score}
+                </div>
+                <div className="vl">Priority</div>
+              </div>
             )}
           </div>
-        )}
-        {assignOpen && (
-          <AssignModal
-            oppTitle={opp.title}
-            members={members}
-            assigned={opp.assigned_to ?? []}
-            onSave={(ids) => onAssign(ids)}
-            onClose={() => setAssignOpen(false)}
-          />
-        )}
-
-        <div className="tabs">
-          {tabs.map((t) => (
-            <button
-              key={t.key}
-              className={`tab ${tab === t.key ? "on" : ""}`}
-              onClick={() => setTab(t.key)}
-            >
-              {t.label}
-              {t.count ? <span className="tct">{t.count}</span> : null}
-            </button>
-          ))}
         </div>
-      </div>
+      }
+      rail={
+        <>
+          <RailCard title="Decision">
+            {/* Manual override of the Analyst's verdict. */}
+            <div className="rc-actions">
+              {(["Bid", "Watch", "No-Bid"] as BidDecision[]).map((d) => (
+                <button
+                  key={d}
+                  className={`dt-btn ${opp.bid_decision === d ? `on ${badgeClass(d)}` : ""}`}
+                  onClick={() => onSetDecision(d)}
+                  disabled={opp.bid_decision === d}
+                  title={`Mark as ${d}`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+            {opp.decision_overridden && <div className="rc-note">Set by hand, not by the Analyst.</div>}
+          </RailCard>
 
-      <div className="tab-body" key={tab}>
-        {tab === "info" && <InfoTab opp={opp} />}
-        {tab === "requirements" && <RequirementsTab opp={opp} />}
-        {tab === "capability" && <CapabilityTab opp={opp} />}
-        {tab === "contacts" && (
-          <ContactsTab
-            opp={opp}
-            outreachBusy={outreachBusy}
-            onRunOutreach={onRunOutreach}
-            outreachOne={outreachOne}
-            onRunOutreachOne={onRunOutreachOne}
-            onContactsChange={onContactsChange}
-          />
-        )}
-        {tab === "documents" && <DocumentsTab opp={opp} />}
-        {tab === "activity" && <ActivityTab opp={opp} tasks={tasks} calls={calls} />}
-        {/* What the agents did to this opportunity and WHY — reasoning that was previously
-            generated and thrown away. Mounted only when selected, so its 3s poll never runs
-            behind another tab. */}
-        {tab === "agent" && <AgentTrail subjectId={opp.id} />}
-      </div>
+          <OutcomeCard opp={opp} onSetOutcome={onSetOutcome} />
 
+          <RailCard title="Dates">
+            <RailRow
+              label="Response due"
+              value={opp.response_deadline ? fmtDate(opp.response_deadline) : "Not set"}
+              tone={due.tone === "overdue" ? "danger" : due.tone === "soon" ? "warn" : undefined}
+            />
+            {opp.response_deadline && <RailRow label="" value={due.text} tone="muted" />}
+            <RailRow label="Posted" value={opp.posted_date ? fmtDate(opp.posted_date) : undefined} />
+          </RailCard>
+
+          <RailCard title="At a glance">
+            <RailRow label="Est. value" value={opp.estimated_value ? money(opp.estimated_value) : undefined} />
+            <RailRow label="NAICS" value={opp.naics} mono />
+            <RailRow label="Set-aside" value={opp.set_aside} />
+            <RailRow label="Type" value={opp.opp_type} />
+            <RailRow label="Vehicle" value={opp.contract_vehicle} />
+          </RailCard>
+
+          <RailCard title="SharePoint folder">
+            {folderUrl ? (
+              <a className="rc-link" href={folderUrl} target="_blank" rel="noreferrer">
+                {opp.sharepoint_folder?.name ?? "Open folder"} ↗
+              </a>
+            ) : (
+              <div className="rc-note" style={{ marginTop: 0 }}>
+                No folder linked yet.
+              </div>
+            )}
+          </RailCard>
+
+          {isAdmin && (
+            <RailCard title="Members">
+              <div className="rc-actions">
+                <button className="dt-btn" onClick={() => setAssignOpen(true)}>
+                  {assigned.length > 0 ? `Assigned · ${assigned.length}` : "Assign…"}
+                </button>
+              </div>
+              {assigned.length === 0 && <div className="rc-note">Unassigned, so open to everyone.</div>}
+            </RailCard>
+          )}
+          {assignOpen && (
+            <AssignModal
+              oppTitle={opp.title}
+              members={members}
+              assigned={assigned}
+              onSave={(ids) => onAssign(ids)}
+              onClose={() => setAssignOpen(false)}
+            />
+          )}
+        </>
+      }
+      footer={
+        <>
       {showCaptureFoot && (
         <div className="detail-foot">
           {captured ? (
@@ -2082,7 +2183,97 @@ function Detail({
           )}
         </div>
       )}
-    </>
+        </>
+      }
+    >
+      {tab === "info" && <InfoTab opp={opp} />}
+      {tab === "requirements" && <RequirementsTab opp={opp} />}
+      {tab === "capability" && <CapabilityTab opp={opp} />}
+      {tab === "contacts" && (
+        <ContactsTab
+          opp={opp}
+          outreachBusy={outreachBusy}
+          onRunOutreach={onRunOutreach}
+          outreachOne={outreachOne}
+          onRunOutreachOne={onRunOutreachOne}
+          onContactsChange={onContactsChange}
+        />
+      )}
+      {tab === "documents" && <DocumentsTab opp={opp} />}
+      {tab === "activity" && <ActivityTab opp={opp} tasks={tasks} calls={calls} />}
+      {/* What the agents did to this opportunity and WHY. Mounted only when selected, so its
+          3s poll never runs behind another section. */}
+      {tab === "agent" && <AgentTrail subjectId={opp.id} />}
+    </RecordLayout>
+  );
+}
+
+/**
+ * What happened to the bid. Submitted / Won / Lost need the Bid verdict (the server refuses
+ * them otherwise, so they're simply not offered); Cancelled can be recorded on anything.
+ * A won bid links to its contract.
+ */
+function OutcomeCard({
+  opp,
+  onSetOutcome,
+}: {
+  opp: Opportunity;
+  onSetOutcome: (o: Outcome | null) => Promise<string | null>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const setView = useUiStore((s) => s.setView);
+  const setSelectedId = useUiStore((s) => s.setSelectedId);
+  const setOpenContractId = useUiStore((s) => s.setOpenContractId);
+  const current = (OUTCOMES as string[]).includes(opp.stage) ? (opp.stage as Outcome) : null;
+  const won = current === "Won";
+  const contract = useQuery({ ...contractForOpportunityQuery(opp.id), enabled: won }).data;
+  const offered = opp.bid_decision === "Bid" ? OUTCOMES : (["Cancelled"] as Outcome[]);
+
+  const go = async (o: Outcome | null) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onSetOutcome(o);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <RailCard title="Outcome">
+      <div className="rc-actions">
+        {offered.map((o) => (
+          <button
+            key={o}
+            className={`dt-btn ${current === o ? `on ${o === "Won" ? "bid" : o === "Lost" ? "nobid" : "watch"}` : ""}`}
+            onClick={() => go(current === o ? null : o)}
+            disabled={busy}
+            aria-pressed={current === o}
+            title={current === o ? `Clear "${o}"` : `Mark ${o}`}
+          >
+            {o}
+          </button>
+        ))}
+      </div>
+      {won && contract ? (
+        <button
+          className="rc-link ct-open"
+          onClick={() => {
+            setSelectedId(null);
+            setOpenContractId(contract.id);
+            setView("contracts");
+          }}
+        >
+          Open its contract →
+        </button>
+      ) : current ? (
+        <div className="rc-note">Click {current} again to clear it.</div>
+      ) : opp.bid_decision !== "Bid" ? (
+        <div className="rc-note">Mark it Bid to record Submitted, Won or Lost.</div>
+      ) : (
+        <div className="rc-note">Marking it Won creates its contract.</div>
+      )}
+    </RailCard>
   );
 }
 

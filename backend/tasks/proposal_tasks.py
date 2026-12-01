@@ -128,29 +128,47 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
     # (requirements_store.expire_stuck): stamped as each long stage starts.
     beat = lambda: store.edit_item(organization_id, opportunity_id, item_id, {"gen_at": _now()})  # noqa: E731
     store.edit_item(organization_id, opportunity_id, item_id, {"gen_status": WRITING, "gen_at": _now()})
+    say = _narrator(organization_id, opportunity_id, item_id)
     try:
         bid_files.bid_folder(organization_id, opportunity_id)  # before spending a model call
         source = store.source_text(organization_id, opportunity_id)
         # A rewrite picks up from this document's last draft (the writer's own session) and the
         # problems found in it; what the person told the writer counts as a source.
         rewrite = any(f.get("generated") for f in item.get("files") or [])
+        approx = len(source) // 3000
+        say("step", "Read the solicitation" + (f" (about {approx} pages of text)" if approx >= 2 else ""))
+        if rewrite:
+            told = len(item.get("writer_notes") or [])
+            say("step", "Starting from my last draft, the problems found in it"
+                        + (f" and the {told} thing{'s' if told != 1 else ''} you've told me" if told else ""))
+        say("step", f"Writing “{item.get('title')}”" + (f" (page limit: {item.get('page_limit')})"
+                                                       if item.get("page_limit") else ""))
         doc = write_document(organization_id, opp, row, item, source, employee_email,
-                             session_id=writer_session_id(opportunity_id, item_id), rewrite=rewrite)
+                             session_id=writer_session_id(opportunity_id, item_id), rewrite=rewrite,
+                             on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)))
+        if doc.choices:
+            say("thinking", "\n".join(f"• {c}" for c in doc.choices))
         beat()
         card = company_card(organization_id)
         notes = notes_text(item.get("writer_notes"))
         # Facts from the library, claims checked against their own files, notes flagged.
+        own = len(doc.gaps)
         gaps = list(doc.gaps) + ground(doc, organization_id, employee_email, source,
                                        card["name"] or "", notes)
+        flagged = len(gaps) - own
+        say("step", "Checked every claim about your company against its source file"
+                    + (f": {flagged} to look at" if flagged else ": all backed"))
         # The writer's prose, reworded by a model that adds no watermark. After grounding (the
         # markers are gone, the facts are in) and before the number check, which so also covers
         # the new wording.
         beat()
         gaps += rewrite_document(doc)
+        say("step", "Reworded the text so it reads like your team wrote it")
         beat()
         unverified = unverified_numbers(doc, organization_id, f"{source}\n{notes}")
         if unverified:
             gaps.append("Check these figures and numbers, which aren't in your documents: " + ", ".join(unverified))
+            say("step", f"Found {len(unverified)} number{'s' if len(unverified) != 1 else ''} that aren't in your documents")
         content = render(doc, opp.get("solicitation_number"), row.get("format_rules"),
                          _cover_meta(opp, row, card, employee_email, source, item), item.get("page_limit"))
 
@@ -177,6 +195,10 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
         pages = estimate_pages(content, skip_cover=cover)
         if limit and pages > limit:
             gaps.append(f"About {pages} pages against a {limit}-page limit — needs trimming.")
+        # The chat's last messages go in BEFORE the line flips to written: the browser stops
+        # polling the moment it sees `written`, so anything posted after that was never shown.
+        say("step", f"Saved “{name}” to the bid's folder")
+        say("ai", _summary(name, pages, limit, gaps, rewrite))
         store.edit_item(organization_id, opportunity_id, item_id, {
             "files": [*kept, {"id": doc_id, "title": name, "size": len(content), "generated": True,
                               "edit_url": saved["edit_url"]}],
@@ -185,13 +207,104 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
         logger.info("Proposal: wrote %s (%d words, %d gap(s))", name, words, len(gaps))
         return {"item_id": item_id, "status": WRITTEN, "gaps": len(gaps)}
     except bid_files.NoSharePoint as exc:  # a retry can't fix this; a person has to
+        # Our own sentence (it says what to connect), so it's safe to show.
+        say("ai", f"I can't save documents yet: {exc}")
         store.edit_item(organization_id, opportunity_id, item_id,
                         {"gen_status": FAILED, "gen_error": str(exc)})
         return {"item_id": item_id, "status": FAILED}
     except Exception as exc:  # noqa: BLE001
         if self.request.retries < self.max_retries:
+            say("step", "That attempt didn't work, so I'm trying again")
             raise self.retry(exc=exc)
-        logger.warning("Proposal: couldn't write %s: %s", item.get("title"), exc)
+        # Plain text only: gen_error and the chat are shown in the browser. The raw error is logged.
+        logger.exception("Proposal: couldn't write %s", item.get("title"))
+        say("ai", "I couldn't finish this draft. Ask me to try again, and tell me anything that might help.")
         store.edit_item(organization_id, opportunity_id, item_id,
-                        {"gen_status": FAILED, "gen_error": str(exc)[:300]})
+                        {"gen_status": FAILED, "gen_error": "Couldn't write this document. Try again."})
         return {"item_id": item_id, "status": FAILED}
+
+
+# ---- the chat beside each document ----------------------------------------------------------
+
+def _narrator(organization_id: str, opportunity_id: str, item_id: str):
+    """`say(role, text)` for this document's chat. Never raises: the chat is a window onto the
+    work, and a failed write to it must not cost the document."""
+    from client.writer_thread_store import get_writer_thread_store
+
+    thread = get_writer_thread_store()
+
+    def say(role: str, text: str) -> None:
+        try:
+            thread.add(organization_id, opportunity_id, item_id, role, text)
+        except Exception:  # noqa: BLE001
+            logger.warning("Writer chat: couldn't post a %s message for %s", role, item_id)
+
+    return say
+
+
+_SEARCHED = {
+    "past_performance": ("your past performance", "contract", "contracts"),
+    "resumes": ("your team's resumes", "person", "people"),
+    "library": ("your documents", "passage", "passages"),
+}
+
+
+def _search_line(kind: str, query: str, found: int) -> str:
+    where, one, many = _SEARCHED.get(kind, ("your library", "result", "results"))
+    q = " ".join((query or "").split())[:80]
+    return (f"Searched {where} for “{q}”: "
+            + (f"{found} {one if found == 1 else many}" if found else "nothing matched"))
+
+
+def _summary(name: str, pages: int, limit: int | None, gaps: list[str], rewrite: bool) -> str:
+    """What the writer says when a draft is done: where it is, how long, what needs a person."""
+    head = (f"{'Rewritten' if rewrite else 'Done'}: “{name}”, about {pages} page{'s' if pages != 1 else ''}"
+            + (f" of {limit} allowed." if limit else "."))
+    asks = [g.replace("Ask the contracting officer: ", "") for g in gaps if g.startswith("Ask the contracting officer:")]
+    needs = [g for g in gaps if not g.startswith("Ask the contracting officer:")]
+    parts = [head]
+    if needs:
+        parts.append("Needs a look before it goes out:\n" + "\n".join(f"• {g}" for g in needs[:6])
+                     + (f"\n…and {len(needs) - 6} more in the list." if len(needs) > 6 else ""))
+    if asks:
+        parts.append("Worth asking the contracting officer:\n" + "\n".join(f"• {a}" for a in asks[:4]))
+    parts.append("Ask me why I wrote anything, or tell me what to change.")
+    return "\n\n".join(parts)
+
+
+
+ANSWERING = "answering"
+
+
+@celery_app.task(bind=True, name="proposal.answer", max_retries=1, default_retry_delay=10)
+def answer_task(self, opportunity_id: str, organization_id: str, item_id: str, question: str,
+                employee_email: str | None = None) -> dict:
+    """Answer a question in a document's chat. Never touches the document."""
+    from agent.proposal_writer import answer_question, last_draft, writer_session_id
+    from client.writer_thread_store import get_writer_thread_store
+
+    store = get_requirements_store()
+    row = store.get(organization_id, opportunity_id) or {}
+    item = next((i for i in row.get("items") or [] if i["id"] == item_id), None)
+    if item is None:
+        return {"item_id": item_id, "skipped": "not found"}
+    say = _narrator(organization_id, opportunity_id, item_id)
+    say("step", f"Re-reading my draft of “{item.get('title')}” and our conversation")
+    try:
+        answer = answer_question(
+            organization_id, item,
+            last_draft(writer_session_id(opportunity_id, item_id)),
+            get_writer_thread_store().recent_conversation(organization_id, opportunity_id, item_id),
+            question, employee_email,
+            on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)),
+        )
+        say("ai", answer)
+        return {"item_id": item_id, "answered": True}
+    except Exception as exc:  # noqa: BLE001
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
+        logger.exception("Writer chat: couldn't answer on %s", item_id)
+        say("ai", "Sorry, I couldn't answer that just now. Please ask again.")
+        return {"item_id": item_id, "answered": False}
+    finally:
+        store.edit_item(organization_id, opportunity_id, item_id, {"chat_status": None})

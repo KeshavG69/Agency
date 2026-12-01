@@ -5,7 +5,11 @@ one shape before being pushed to EspoCRM (the source of truth).
 """
 from pydantic import BaseModel, Field
 
-STAGES = ["Discover", "Qualify", "Capture", "Pursue", "Submitted", "Won", "Lost"]
+STAGES = ["Discover", "Qualify", "Capture", "Pursue", "Submitted", "Won", "Lost", "Cancelled"]
+
+# Stages a person sets by hand once the bid has gone in (or been called off). Nothing automatic
+# — the Analyst's re-checks, a Bid/Watch/No-Bid change — may move a pursuit out of one of these.
+OUTCOME_STAGES = ("Submitted", "Won", "Lost", "Cancelled")
 
 
 class Opportunity(BaseModel):

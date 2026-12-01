@@ -158,6 +158,10 @@ class Settings(BaseSettings):
     # Writing the bid's documents. Set apart from DEFAULT_TEXT_MODEL because this text goes to
     # the government under the company's name.
     WRITER_MODEL: str = "anthropic/claude-haiku-5.5"
+    # The chat beside each drafted document: answers "why did you…" questions and works out
+    # whether a message is a question or a change. Cheap by default; it reads the last draft,
+    # not the whole solicitation.
+    WRITER_CHAT_MODEL: str = DEFAULT_TEXT_MODEL
     # The writer's prose is reworded by an open-weight model before it is rendered, so the
     # writer's own text watermark doesn't reach the government (utils/rewrite_pass.py). A
     # watermark is added by whoever runs the model, so the hosts are pinned to US inference hosts

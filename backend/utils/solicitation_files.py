@@ -34,18 +34,18 @@ _INSTRUCTION = re.compile(
 _WINDOW = 5000
 
 
-def _score(name: str, text: str) -> int:
-    """How much instruction language a file holds. The name counts: it's a deliberate signal."""
-    return len(_INSTRUCTION.findall(text)) + 50 * len(_INSTRUCTION.findall(name.replace("_", " ")))
+def _score(name: str, text: str, focus: re.Pattern = _INSTRUCTION) -> int:
+    """How much `focus` language a file holds. The name counts: it's a deliberate signal."""
+    return len(focus.findall(text)) + 50 * len(focus.findall(name.replace("_", " ")))
 
 
-def _focus(text: str, room: int) -> str:
+def _focus(text: str, room: int, focus: re.Pattern = _INSTRUCTION) -> str:
     """Fit a long file into `room` characters, keeping the opening (cover, dates, amendments)
     and the passages around its instructions, in document order."""
     if len(text) <= room:
         return text
     spans = [(0, min(6000, room))]
-    for m in _INSTRUCTION.finditer(text):
+    for m in focus.finditer(text):
         lo, hi = max(0, m.start() - _WINDOW // 5), m.start() + _WINDOW
         if lo <= spans[-1][1]:
             spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
@@ -97,8 +97,12 @@ def _sam_files(notice_id: str, result: SolicitationFiles) -> list[tuple[str, str
     return out
 
 
-def gather_files(opp: dict) -> SolicitationFiles:
-    """Read one opportunity's original files. `opp` needs `id`, and `notice_id` if from SAM.gov."""
+def gather_files(opp: dict, focus: re.Pattern = _INSTRUCTION) -> SolicitationFiles:
+    """Read one opportunity's original files. `opp` needs `id`, and `notice_id` if from SAM.gov.
+
+    `focus` is the language that matters to the caller: which files are read first, and which
+    passages of an over-long file are kept. Defaults to submission instructions (Section L/M);
+    the contract reader passes deliverable language (CDRLs, Section F)."""
     result = SolicitationFiles()
     if opp.get("source") == "manual" or not opp.get("notice_id"):
         files = _manual_files(opp)
@@ -117,7 +121,7 @@ def gather_files(opp: dict) -> SolicitationFiles:
         result.text = opp.get("document_text") or opp.get("description") or ""
         return result
 
-    readable.sort(key=lambda f: _score(f[0], f[1]), reverse=True)
+    readable.sort(key=lambda f: _score(f[0], f[1], focus), reverse=True)
     used, parts = 0, []
     for name, text in readable:
         room = settings.REQUIREMENTS_READ_CHARS - used
@@ -126,7 +130,7 @@ def gather_files(opp: dict) -> SolicitationFiles:
             result.not_read.append(f"{name} (package too large)")
             continue
         if len(text) > room:
-            text, result.truncated = _focus(text, room), True
+            text, result.truncated = _focus(text, room, focus), True
         parts.append(f"===== FILE: {name} =====\n{text}")
         result.read.append(name)
         used += len(text)

@@ -424,6 +424,79 @@ def set_decision(
     return {"opportunity_id": opportunity_id, "bid_decision": decision, "overridden": True}
 
 
+class SetOutcomeRequest(BaseModel):
+    # None clears a recorded outcome (back to the stage the verdict implies).
+    outcome: str | None = None
+
+
+_OUTCOMES_NEEDING_BID = ("Submitted", "Won", "Lost")
+
+
+@router.post("/{opportunity_id}/outcome")
+def set_outcome(
+    opportunity_id: str,
+    req: SetOutcomeRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """Record what happened to a bid: Submitted, Won, Lost, or Cancelled (or clear it).
+
+    Submitted / Won / Lost only make sense for something we bid on, so they require the Bid
+    verdict; Cancelled (the government called it off) can be recorded on anything. Won creates
+    the contract — once; clearing or re-marking an outcome later never deletes it.
+    """
+    from models.opportunity import OUTCOME_STAGES
+
+    outcome = (req.outcome or "").strip() or None
+    if outcome is not None and outcome not in OUTCOME_STAGES:
+        raise HTTPException(status_code=400, detail="Outcome must be Submitted, Won, Lost or Cancelled.")
+    crm = get_crm_store()
+    organization_id = str(current_user["organization_id"])
+    opp = crm.get_opportunity(opportunity_id, organization_id)
+    if opp is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    if outcome in _OUTCOMES_NEEDING_BID and opp.get("bid_decision") != "Bid":
+        raise HTTPException(status_code=400, detail="Mark it Bid first, then record the outcome.")
+
+    updated = crm.set_outcome(opportunity_id, organization_id, outcome)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+
+    contract_id = None
+    if outcome == "Won":
+        from client.contract_store import get_contract_store
+
+        contract, created = get_contract_store().create_from_opportunity(
+            {**opp, "id": opportunity_id}, created_by=str(current_user["_id"])
+        )
+        contract_id = (contract or {}).get("id")
+        # Read the bid's files for the contract's deliverables straight away (suggestions only;
+        # a person accepts each one).
+        if created and contract_id:
+            from tasks.contract_tasks import queue_read
+
+            get_contract_store().set_reading(contract_id, organization_id, "reading")
+            queue_read(contract_id, organization_id)
+        # The contract works out of the bid's folder. If the bid never got one (it was marked
+        # Bid before storage was connected), ask for it now; the contract picks it up on read.
+        if created and not opp.get("sharepoint_folder"):
+            try:
+                from tasks.sharepoint_tasks import provision_bid_folders_task
+
+                provision_bid_folders_task.delay(organization_id, opportunity_id)
+            except Exception:  # noqa: BLE001 — the contract exists either way
+                logger.exception("Could not dispatch folder provisioning for won bid %s", opportunity_id)
+
+    # An outcome ends (or reopens) the pursuit's to-do chain on Today.
+    try:
+        from tasks.action_plan_tasks import request_replan
+
+        request_replan(organization_id)
+    except Exception:  # noqa: BLE001 — Today catches up at its daily run
+        logger.exception("Could not request a replan after outcome on %s", opportunity_id)
+
+    return {"opportunity_id": opportunity_id, "stage": updated.get("stage"), "contract_id": contract_id}
+
+
 @router.post("/{opportunity_id}/approve-capture")
 def approve_capture(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """Human approves ONE opportunity → immediately runs the Capture agent for that one.

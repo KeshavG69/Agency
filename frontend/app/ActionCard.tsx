@@ -33,6 +33,8 @@ const KIND_LABEL: Record<ActionKind, string> = {
   reply_mail: "Reply",
   relationship_touch: "Reconnect",
   relationship_personal: "Personal",
+  deliverable_due: "Deliverable",
+  contract_ending: "Contract",
 };
 
 const SNOOZE_OPTIONS: { label: string; days: number }[] = [
@@ -56,6 +58,8 @@ export interface ActionHandlers {
   onReplyMail: (a: ActionItem) => void;
   /** Open the relationship nudge (the drafted outreach + its evidence) for review. */
   onOpenNudge: (a: ActionItem) => void;
+  /** Open the contract a deliverable / end-date card is about. */
+  onOpenContract: (a: ActionItem) => void;
 }
 
 export default function ActionCard({
@@ -204,6 +208,13 @@ function primary(a: ActionItem, h: ActionHandlers, busy?: boolean) {
       return (
         <button className="act-btn" onClick={() => h.onOpenNudge(a)} disabled={busy}>
           Review &amp; send
+        </button>
+      );
+    case "deliverable_due":
+    case "contract_ending":
+      return (
+        <button className="act-btn" onClick={() => h.onOpenContract(a)} disabled={busy}>
+          Open contract
         </button>
       );
     case "submit":

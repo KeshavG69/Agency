@@ -23,6 +23,7 @@ import {
   type SubmissionEmail,
 } from "@/lib/data";
 import { bidAccessQuery, queryKeys, requirementsQuery } from "@/lib/queries";
+import WriterChat from "@/app/WriterChat";
 import { useToastStore } from "@/lib/stores/toastStore";
 
 /**
@@ -119,12 +120,14 @@ function Item({
     },
   });
 
-  const [rewriting, setRewriting] = useState(false);
+  // The chat beside the document replaces the old one-shot rewrite dialog: watch it write, ask
+  // why, ask for changes — one thread per document.
+  const [chatOpen, setChatOpen] = useState(false);
   const write = useMutation({
-    mutationFn: (note?: string) => writeRequirementItem(oppId, item.id, note),
+    mutationFn: () => writeRequirementItem(oppId, item.id),
     onSuccess: (r) => {
       onRow(r);
-      setRewriting(false);
+      setChatOpen(true); // watch it work
     },
     onError: fail,
   });
@@ -229,25 +232,23 @@ function Item({
               <button className="mini-btn" disabled={attach.isPending} onClick={() => fileRef.current?.click()}>
                 {attach.isPending ? "Uploading…" : owner.upload}
               </button>
-            ) : (
-              <button
-                className="mini-btn"
-                disabled={busy || write.isPending}
-                onClick={() => (drafted ? setRewriting(true) : write.mutate(undefined))}
-              >
-                {drafted ? "Rewrite" : "Write this"}
+            ) : drafted || busy ? (
+              <button className="mini-btn" onClick={() => setChatOpen(true)}>
+                {busy ? "Watch it write" : "Chat & rewrite"}
               </button>
+            ) : (
+              <>
+                <button className="mini-btn" disabled={write.isPending} onClick={() => write.mutate()}>
+                  {write.isPending ? "Starting…" : "Write this"}
+                </button>
+                <button className="sel-link" onClick={() => setChatOpen(true)}>
+                  Tell the writer first
+                </button>
+              </>
             )}
           </div>
         )}
-        {rewriting && (
-          <RewriteDialog
-            item={item}
-            pending={write.isPending}
-            onCancel={() => setRewriting(false)}
-            onRewrite={(note) => write.mutate(note)}
-          />
-        )}
+        {chatOpen && <WriterChat oppId={oppId} item={item} onClose={() => setChatOpen(false)} />}
         <input
           ref={fileRef}
           type="file"
@@ -290,79 +291,6 @@ function Item({
         )}
       </div>
     </li>
-  );
-}
-
-/** Rewrite one document, telling the writer anything new first: an answer from the contracting
- *  officer, a correction, a fact about the company. The note is optional and kept for later rewrites. */
-function RewriteDialog({ item, pending, onCancel, onRewrite }: {
-  item: RequirementItem;
-  pending: boolean;
-  onCancel: () => void;
-  onRewrite: (note?: string) => void;
-}) {
-  const [note, setNote] = useState("");
-  const told = item.writer_notes ?? [];
-  const asks = (item.gaps ?? []).filter((g) => g.startsWith("Ask the contracting officer:"));
-  return (
-    <div className="rev-scrim" onClick={onCancel}>
-      <div
-        className="nudge-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Rewrite ${item.title}`}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === "Escape" && onCancel()}
-      >
-        <div className="rev-head">
-          <div className="min-w-0">
-            <div className="rev-email">Rewrite “{item.title}”</div>
-            <div className="rev-sub">The writer starts from its last draft and the problems found in it.</div>
-          </div>
-          <button className="sheet-btn" onClick={onCancel} aria-label="Close" title="Close">✕</button>
-        </div>
-        <div className="nudge-body">
-          {asks.length > 0 && (
-            <div className="nudge-why">
-              <span className="nudge-why-label">Questions it had for the contracting officer</span>
-              <ul className="req-gaps">
-                {asks.map((g, i) => <li key={i}>{g.replace("Ask the contracting officer: ", "")}</li>)}
-              </ul>
-            </div>
-          )}
-          {told.length > 0 && (
-            <div className="nudge-why">
-              <span className="nudge-why-label">Already told the writer</span>
-              <ul className="req-gaps">
-                {told.map((n, i) => <li key={i}>{n.text}</li>)}
-              </ul>
-            </div>
-          )}
-          <label className="nudge-field">
-            <span className="nudge-field-label">Anything the writer should know? (optional)</span>
-            <textarea
-              autoFocus
-              rows={6}
-              maxLength={4000}
-              className="nudge-textarea"
-              placeholder="e.g. The contracting officer confirmed coverage is 7 a.m. to 7 p.m. Eastern, Monday to Friday."
-              value={note}
-              disabled={pending}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </label>
-          <p className="nudge-note">
-            This replaces the saved copy, including any edits made there. The old version stays in the file&apos;s version history.
-          </p>
-          <div className="nudge-actions">
-            <button className="act-btn" disabled={pending} onClick={() => onRewrite(note.trim() || undefined)}>
-              {pending ? "Starting…" : "Rewrite"}
-            </button>
-            <button className="act-link" disabled={pending} onClick={onCancel}>Cancel</button>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }
 

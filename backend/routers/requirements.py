@@ -249,6 +249,91 @@ def write_item(opportunity_id: str, item_id: str, body: WriteRequest | None = No
     return get_requirements_store().get(org, opportunity_id)
 
 
+# ---- the chat beside each document -----------------------------------------------------------
+
+class ChatMessage(BaseModel):
+    message: str
+
+
+def _item(org: str, opportunity_id: str, item_id: str) -> dict:
+    row = get_requirements_store().get(org, opportunity_id) or {}
+    item = next((i for i in row.get("items") or [] if i["id"] == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="That document isn't on the list.")
+    return item
+
+
+@router.get("/items/{item_id}/chat")
+def get_chat(opportunity_id: str, item_id: str, after: str | None = None,
+             current_user: dict = Depends(get_current_user)) -> dict:
+    """The document's chat (new messages only, with `after`) and what the writer is doing now."""
+    from client.writer_thread_store import get_writer_thread_store
+
+    from datetime import datetime, timedelta, timezone
+
+    org = _scope(opportunity_id, current_user)
+    item = _item(org, opportunity_id, item_id)
+    chat_status = item.get("chat_status")
+    # An answer whose worker died (a deploy, a restart) never clears its flag; without this the
+    # chat would say "thinking" forever and refuse new messages.
+    started = item.get("chat_at")
+    if chat_status and started and started.replace(tzinfo=started.tzinfo or timezone.utc) < \
+            datetime.now(timezone.utc) - timedelta(minutes=6):
+        get_requirements_store().edit_item(org, opportunity_id, item_id, {"chat_status": None})
+        chat_status = None
+    return {
+        "messages": get_writer_thread_store().list(org, opportunity_id, item_id, after=after),
+        "gen_status": item.get("gen_status"),
+        "chat_status": chat_status,
+        "written": any(f.get("generated") for f in item.get("files") or []),
+    }
+
+
+@router.post("/items/{item_id}/chat")
+def send_chat(opportunity_id: str, item_id: str, body: ChatMessage,
+              current_user: dict = Depends(get_current_user)) -> dict:
+    """One message to the writer. A question is answered without touching the file; a change
+    is kept as an instruction (like a rewrite note, so later rewrites still know it) and the
+    document is rewritten. Before the first draft, every message is an instruction."""
+    from agent.proposal_writer import classify_message
+    from client.writer_thread_store import get_writer_thread_store
+    from tasks.proposal_tasks import ANSWERING, QUEUED, WRITING, answer_task, queue_item
+
+    org = _scope(opportunity_id, current_user)
+    text = (body.message or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Type a message first.")
+    if len(text) > 4000:
+        raise HTTPException(status_code=400, detail="Keep the message under 4,000 characters.")
+    item = _item(org, opportunity_id, item_id)
+    if item.get("gen_status") in (QUEUED, WRITING) or item.get("chat_status") == ANSWERING:
+        raise HTTPException(status_code=409, detail="The writer is still working. Send this when it's done.")
+
+    thread = get_writer_thread_store()
+    email = current_user.get("email") or ""
+    thread.add(org, opportunity_id, item_id, "user", text, by=email)
+    written = any(f.get("generated") for f in item.get("files") or [])
+    last_ai = next((m["text"] for m in reversed(thread.list(org, opportunity_id, item_id))
+                    if m["role"] == "ai"), "")
+    intent = classify_message(text, last_ai) if written else "change"
+
+    if intent == "change":
+        get_requirements_store().add_writer_note(org, opportunity_id, item_id, text, email)
+        queue_item(opportunity_id, org, item_id, _reader(current_user))
+    else:
+        from datetime import datetime, timezone
+
+        get_requirements_store().edit_item(org, opportunity_id, item_id,
+                                           {"chat_status": ANSWERING, "chat_at": datetime.now(timezone.utc)})
+        try:
+            answer_task.delay(opportunity_id, org, item_id, text, _reader(current_user))
+        except Exception:  # noqa: BLE001
+            logger.exception("Writer chat: couldn't queue an answer on %s", item_id)
+            get_requirements_store().edit_item(org, opportunity_id, item_id, {"chat_status": None})
+            raise HTTPException(status_code=503, detail="Couldn't reach the writer. Please try again.")
+    return {"intent": intent}
+
+
 def _package_files(org: str, opportunity_id: str, row: dict) -> list[tuple[str, bytes]]:
     """Every file on the checklist as it stands in the file storage now, as (unique name, bytes)."""
     from utils import bid_files
