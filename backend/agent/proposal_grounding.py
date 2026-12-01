@@ -186,7 +186,8 @@ class _Grounder:
         """The part of a file about ONE contract or person: from where its name (or number) first
         appears to where the next one in the same file begins. A past-performance file with two
         contracts, or a resume book with two people, must not lend one's facts to the other."""
-        key = (item_id, "|".join(anchors))
+        # A library record can lack a title or name (None): every use below already skips it.
+        key = (item_id, "|".join(a or "" for a in anchors))
         if key in self._parts:
             return self._parts[key]
         raw = self.store.source_text(self.org, item_id) or ""
