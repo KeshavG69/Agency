@@ -137,9 +137,9 @@ class RequirementsStore:
     # A write in flight stamps `gen_at` at each stage (queued, writing, drafted, reworded). One that
     # stops stamping died with its worker (a deploy or restart kills the task mid-run, and nothing
     # else ever moves the line on), so the line would sit on "Writing…" with its button disabled
-    # forever. The slowest single stage is the writer: three tries of up to 5 minutes. Queued work
+    # forever. The slowest single stage is the writer: three tries of up to 10 minutes. Queued work
     # can legitimately wait behind a big package.
-    _STUCK_MINUTES = {"writing": 20, "queued": 60}
+    _STUCK_MINUTES = {"writing": 35, "queued": 60}
 
     def expire_stuck(self, organization_id: str, opportunity_id: str, row: Optional[dict]) -> Optional[dict]:
         """Mark writes that stopped making progress as failed, so they can be started again."""

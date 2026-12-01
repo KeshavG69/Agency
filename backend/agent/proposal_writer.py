@@ -273,10 +273,12 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
                       store_tool_messages=False) if session_id else {}
         return Agent(
             name="ProposalWriter",
-            # The limit turns a hung call into a retry: left waiting, the line would sit on
-            # "Writing…" with its Rewrite button disabled.
-            model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=24000,
-                                    reasoning_effort="low", timeout=300),
+            # max_tokens is the model's ceiling (128k), because its hidden thinking counts against
+            # it: at 24k a big RFI spent ~24k thinking and returned an empty or cut-off document
+            # (2026-12-01). The timeout turns a hung call into a retry: left waiting, the line
+            # would sit on "Writing…" with its Rewrite button disabled.
+            model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=128000,
+                                    reasoning_effort="low", timeout=600),
             tools=library_tools(organization_id, employee_email, on_call=on_search),
             instructions=_instructions(company, profile),
             additional_context=context,
