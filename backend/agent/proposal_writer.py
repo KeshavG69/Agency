@@ -263,7 +263,7 @@ def notes_text(notes: list[dict] | None) -> str:
 
 def write_document(organization_id: str, opp: dict, outline: dict, item: dict, source_text: str,
                    employee_email: str | None = None, *, session_id: str | None = None,
-                   rewrite: bool = False, on_search=None) -> WrittenDocument:
+                   rewrite: bool = False, on_search=None, current_text: str = "") -> WrittenDocument:
     """Draft one checklist item, or rewrite it from the last draft, the problems the checks found
     in it and what the person has told the writer since."""
     company, profile = company_context(organization_id)
@@ -325,6 +325,9 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
     if rewrite:
         flagged = "\n".join(f"- {g}" for g in (item.get("gaps") or [])[:40]) or "- nothing flagged"
         message = (
+            ("THE DOCUMENT AS IT STANDS NOW in the bid folder. People may have edited it by hand or "
+             "changed single paragraphs since your last draft: keep every such change unless "
+             f"what they asked below says otherwise.\n{current_text}\n\n" if current_text else "") +
             "REWRITE this document. Your last draft is above (if you can't see it, write it fresh "
             "from the brief below). Keep what was right; fix what the checks found:\n"
             f"{flagged}{told}\n\nTHE BRIEF:\n{brief}\n\nReturn the whole document as JSON."

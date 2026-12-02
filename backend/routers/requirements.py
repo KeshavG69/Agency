@@ -251,8 +251,14 @@ def write_item(opportunity_id: str, item_id: str, body: WriteRequest | None = No
 
 # ---- the chat beside each document -----------------------------------------------------------
 
+class PickedParagraph(BaseModel):
+    block_id: str
+    text: str  # the paragraph as the person saw it: the edit is refused if the file changed
+
+
 class ChatMessage(BaseModel):
     message: str
+    target: PickedParagraph | None = None  # a paragraph picked in the preview
 
 
 def _item(org: str, opportunity_id: str, item_id: str) -> dict:
@@ -278,7 +284,7 @@ def get_chat(opportunity_id: str, item_id: str, after: str | None = None,
     # chat would say "thinking" forever and refuse new messages.
     started = item.get("chat_at")
     if chat_status and started and started.replace(tzinfo=started.tzinfo or timezone.utc) < \
-            datetime.now(timezone.utc) - timedelta(minutes=6):
+            datetime.now(timezone.utc) - timedelta(minutes=12):  # an edit stamps chat_at as it goes
         get_requirements_store().edit_item(org, opportunity_id, item_id, {"chat_status": None})
         chat_status = None
     return {
@@ -297,7 +303,8 @@ def send_chat(opportunity_id: str, item_id: str, body: ChatMessage,
     document is rewritten. Before the first draft, every message is an instruction."""
     from agent.proposal_writer import classify_message
     from client.writer_thread_store import get_writer_thread_store
-    from tasks.proposal_tasks import ANSWERING, QUEUED, WRITING, answer_task, queue_item
+    from tasks.proposal_tasks import (ANSWERING, EDITING, QUEUED, WRITING, answer_task,
+                                      edit_paragraph_task, queue_item)
 
     org = _scope(opportunity_id, current_user)
     text = (body.message or "").strip()
@@ -306,16 +313,38 @@ def send_chat(opportunity_id: str, item_id: str, body: ChatMessage,
     if len(text) > 4000:
         raise HTTPException(status_code=400, detail="Keep the message under 4,000 characters.")
     item = _item(org, opportunity_id, item_id)
-    if item.get("gen_status") in (QUEUED, WRITING) or item.get("chat_status") == ANSWERING:
+    if item.get("gen_status") in (QUEUED, WRITING) or item.get("chat_status") in (ANSWERING, EDITING):
         raise HTTPException(status_code=409, detail="The writer is still working. Send this when it's done.")
 
     thread = get_writer_thread_store()
     email = current_user.get("email") or ""
-    thread.add(org, opportunity_id, item_id, "user", text, by=email)
+    picked = body.target
+    if picked and not (picked.text or "").strip():
+        raise HTTPException(status_code=400, detail="Pick the paragraph again.")
+    shown = f"On “{_clip(picked.text)}”: {text}" if picked else text
+    thread.add(org, opportunity_id, item_id, "user", shown, by=email)
     written = any(f.get("generated") for f in item.get("files") or [])
     last_ai = next((m["text"] for m in reversed(thread.list(org, opportunity_id, item_id))
                     if m["role"] == "ai"), "")
     intent = classify_message(text, last_ai) if written else "change"
+
+    if picked and written and intent == "change":
+        # Only that paragraph, in the file as it stands. Not a writer note: "make this shorter"
+        # is about one paragraph, and a full rewrite reads the file, so the change is kept anyway.
+        from datetime import datetime, timezone
+
+        get_requirements_store().edit_item(org, opportunity_id, item_id,
+                                           {"chat_status": EDITING, "chat_at": datetime.now(timezone.utc)})
+        try:
+            edit_paragraph_task.delay(opportunity_id, org, item_id, picked.block_id, picked.text, text,
+                                      _reader(current_user))
+        except Exception:  # noqa: BLE001
+            logger.exception("Writer chat: couldn't queue a paragraph edit on %s", item_id)
+            get_requirements_store().edit_item(org, opportunity_id, item_id, {"chat_status": None})
+            raise HTTPException(status_code=503, detail="Couldn't reach the writer. Please try again.")
+        return {"intent": "edit"}
+    if picked and intent != "change":
+        text = f"About this paragraph: “{picked.text}”\n\n{text}"
 
     if intent == "change":
         get_requirements_store().add_writer_note(org, opportunity_id, item_id, text, email)
@@ -332,6 +361,37 @@ def send_chat(opportunity_id: str, item_id: str, body: ChatMessage,
             get_requirements_store().edit_item(org, opportunity_id, item_id, {"chat_status": None})
             raise HTTPException(status_code=503, detail="Couldn't reach the writer. Please try again.")
     return {"intent": intent}
+
+
+def _clip(text: str, n: int = 90) -> str:
+    t = " ".join((text or "").split())
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0] + "…"
+
+
+@router.get("/items/{item_id}/preview")
+def preview(opportunity_id: str, item_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    """The drafted document as it is in the bid folder now, block by block, for the in-app preview.
+    Read from the file itself, so edits people made in Word or Google Docs show."""
+    from tasks.proposal_tasks import _current_file
+    from utils.doc_blocks import blocks
+
+    org = _scope(opportunity_id, current_user)
+    item = _item(org, opportunity_id, item_id)
+    try:
+        got = _current_file(org, item)
+    except Exception:  # noqa: BLE001
+        logger.exception("Preview: couldn't read the file for %s", item_id)
+        raise HTTPException(status_code=502, detail="Couldn't open the file in the bid folder. Try again in a moment.")
+    if not got:
+        return {"blocks": [], "title": None, "edit_url": None}
+    record, content = got
+    try:
+        out = blocks(content)
+    except Exception:  # noqa: BLE001
+        logger.exception("Preview: couldn't read the .docx for %s", item_id)
+        raise HTTPException(status_code=422, detail="This file can't be shown here. Open it in the folder instead.")
+    f = next((x for x in item.get("files") or [] if x.get("generated")), {})
+    return {"blocks": out, "title": record.get("title"), "edit_url": f.get("edit_url")}
 
 
 def _package_files(org: str, opportunity_id: str, row: dict) -> list[tuple[str, bytes]]:

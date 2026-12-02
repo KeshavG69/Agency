@@ -145,8 +145,10 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
                         + (f" and the {told} thing{'s' if told != 1 else ''} you've told me" if told else ""))
         say("step", f"Writing “{item.get('title')}”" + (f" (page limit: {item.get('page_limit')})"
                                                        if item.get("page_limit") else ""))
+        current = _current_text(organization_id, item) if rewrite else ""
         doc = write_document(organization_id, opp, row, item, source, employee_email,
                              session_id=writer_session_id(opportunity_id, item_id), rewrite=rewrite,
+                             current_text=current,
                              on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)))
         if doc.choices:
             say("thinking", "\n".join(f"• {c}" for c in doc.choices))
@@ -289,6 +291,32 @@ def _summary(name: str, pages: int, limit: int | None, gaps: list[str], rewrite:
 
 
 ANSWERING = "answering"
+EDITING = "editing"
+
+
+def _current_file(organization_id: str, item: dict) -> tuple[dict, bytes] | None:
+    """(document row, bytes) of this item's drafted file as it is in storage now, or None."""
+    from utils import bid_files
+
+    f = next((x for x in item.get("files") or [] if x.get("generated")), None)
+    doc = get_crm_store().get_document(f["id"]) if f else None
+    if not doc or not doc.get("sharepoint_item_id"):
+        return None
+    return doc, bid_files.read(organization_id, doc)
+
+
+def _current_text(organization_id: str, item: dict) -> str:
+    """The drafted file's text as people left it (for a rewrite or an answer). "" if unreadable:
+    the writer then falls back on its own last draft."""
+    from utils.doc_blocks import plain_text
+
+    try:
+        got = _current_file(organization_id, item)
+        return plain_text(got[1]) if got else ""
+    except Exception:  # noqa: BLE001
+        logger.warning("Couldn't read the current file for %s", item.get("id"))
+        return ""
+
 
 
 @celery_app.task(bind=True, name="proposal.answer", max_retries=1, default_retry_delay=10)
@@ -308,7 +336,7 @@ def answer_task(self, opportunity_id: str, organization_id: str, item_id: str, q
     try:
         answer = answer_question(
             organization_id, item,
-            last_draft(writer_session_id(opportunity_id, item_id)),
+            _current_text(organization_id, item) or last_draft(writer_session_id(opportunity_id, item_id)),
             get_writer_thread_store().recent_conversation(organization_id, opportunity_id, item_id),
             question, employee_email,
             on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)),
@@ -321,5 +349,109 @@ def answer_task(self, opportunity_id: str, organization_id: str, item_id: str, q
         logger.exception("Writer chat: couldn't answer on %s", item_id)
         say("ai", "Sorry, I couldn't answer that just now. Please ask again.")
         return {"item_id": item_id, "answered": False}
+    finally:
+        store.edit_item(organization_id, opportunity_id, item_id, {"chat_status": None})
+
+
+@celery_app.task(bind=True, name="proposal.edit_paragraph", max_retries=0)
+def edit_paragraph_task(self, opportunity_id: str, organization_id: str, item_id: str, block_id: str,
+                        seen_text: str, instruction: str, employee_email: str | None = None) -> dict:
+    """Rewrite one paragraph the person picked, in the file as it stands, through the same checks
+    as a full draft. Nothing else in the file changes. If the paragraph or the file changed while
+    we worked, nothing is saved and the person is told."""
+    from agent.company_profile import company_card
+    from agent.paragraph_editor import rewrite_paragraph
+    from agent.proposal_grounding import ground
+    from agent.proposal_writer import Section, WrittenDocument, notes_text, unverified_numbers
+    from agent.standards_reviewer import review_standards
+    from utils import bid_files, file_store
+    from utils.doc_blocks import BlockChanged, neighbours, replace_paragraph
+    from utils.docx_writer import estimate_pages, front_matter
+    from utils.office_props import clean
+    from utils.rewrite_pass import rewrite_document
+
+    store = get_requirements_store()
+    row = store.get(organization_id, opportunity_id) or {}
+    item = next((i for i in row.get("items") or [] if i["id"] == item_id), None)
+    if item is None:
+        return {"item_id": item_id, "skipped": "not found"}
+    say = _narrator(organization_id, opportunity_id, item_id)
+    beat = lambda: store.edit_item(organization_id, opportunity_id, item_id, {"chat_at": _now()})  # noqa: E731
+    try:
+        got = _current_file(organization_id, item)
+        if not got:
+            say("ai", "I can't find this document's file in the bid folder, so I can't change it. "
+                      "Write the document again first.")
+            return {"item_id": item_id, "status": "no file"}
+        record, content = got
+        before_version = file_store.describe(organization_id, record["drive_id"], record["sharepoint_item_id"])
+        try:
+            heading, before, after = neighbours(content, block_id, seen_text)
+        except BlockChanged as exc:
+            say("ai", str(exc))
+            return {"item_id": item_id, "status": "changed"}
+        say("step", "Read the paragraph and the ones around it" + (f" in “{heading}”" if heading else ""))
+        source = store.source_text(organization_id, opportunity_id)
+        edit = rewrite_paragraph(organization_id, item, seen_text, instruction, heading, before, after,
+                                 source, employee_email,
+                                 on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)))
+        beat()
+        # The same gates as a full draft, on a one-paragraph document.
+        mini = WrittenDocument(title=item.get("title") or "", sections=[Section(paragraphs=[edit.paragraph])])
+        card = company_card(organization_id)
+        # The paragraph as it stood was checked when it was written: the editor may cite it
+        # ([[notes|…]]) for the facts it keeps, and restating it isn't an unsourced claim.
+        notes = (notes_text(item.get("writer_notes")) +
+                 f"\nTHE PARAGRAPH BEFORE THIS EDIT:\n{seen_text}").strip()
+        gaps = ground(mini, organization_id, employee_email, source, card["name"] or "", notes)
+        say("step", "Checked the new paragraph's company facts against their source files"
+                    + (f": {len(gaps)} to look at" if gaps else ": all backed"))
+        beat()
+        gaps += rewrite_document(mini)
+        unverified = unverified_numbers(mini, organization_id, f"{source}\n{notes}")
+        if unverified:
+            gaps.append("Check these figures and numbers, which aren't in your documents: " + ", ".join(unverified))
+        beat()
+        found, n = review_standards(mini, source, item.get("title") or "",
+                                    on_search=lambda q: say("step", _search_line("web", q, None)))
+        gaps = found + gaps
+        say("step", "Checked it against current industry standards"
+                    + (": the check didn't run" if n.get("failed") else f": {len(found)} to look at" if found else ": all current"))
+        new_text = mini.sections[0].paragraphs[0] if mini.sections[0].paragraphs else edit.paragraph
+
+        # Save only onto the file we read: if anyone saved it meanwhile, their work wins.
+        now = file_store.describe(organization_id, record["drive_id"], record["sharepoint_item_id"])
+        if now.get("version") != before_version.get("version"):
+            say("ai", "Someone saved this file while I was working, so I didn't change it (that would "
+                      "overwrite their edit). Refresh the preview and ask me again.")
+            return {"item_id": item_id, "status": "file moved"}
+        name = now.get("name") or record.get("title")
+        if name != record.get("title"):
+            say("ai", f"The file was renamed to “{name}” in the folder, so I didn't save over it. "
+                      "Rename it back, or write the document again.")
+            return {"item_id": item_id, "status": "renamed"}
+        updated = clean(replace_paragraph(content, block_id, seen_text, new_text), card.get("name") or "")
+        try:
+            saved = bid_files.save(organization_id, opportunity_id, name, updated,
+                                   bid_files.subfolder_for(item.get("title")))
+        except bid_files.NoSharePoint as exc:
+            say("ai", f"I couldn't save the change: {exc} If the file is open in Word, close it and ask again.")
+            return {"item_id": item_id, "status": "save failed"}
+        bid_files.record(opportunity_id, "proposal_writer", "proposal", name, saved, record.get("id") or record.get("_id"))
+        cover, _ = front_matter(item.get("page_limit"), (row.get("format_rules") or {}).get("page_counting"))
+        pages = estimate_pages(updated, skip_cover=cover)
+        kept = [g for g in item.get("gaps") or [] if g not in gaps]
+        store.edit_item(organization_id, opportunity_id, item_id, {"gaps": gaps + kept, "pages": pages})
+        say("step", f"Saved the change to “{name}”")
+        msg = f"Changed that paragraph. {edit.note.strip()}"
+        if gaps:
+            msg += "\n\nNeeds a look:\n" + "\n".join(f"• {g}" for g in gaps[:5])
+        say("ai", msg)
+        logger.info("Paragraph edit on %s/%s: %d gap(s)", opportunity_id, item_id, len(gaps))
+        return {"item_id": item_id, "status": "edited", "gaps": len(gaps)}
+    except Exception:  # noqa: BLE001
+        logger.exception("Paragraph edit failed on %s", item_id)
+        say("ai", "I couldn't change that paragraph just now, and the file is as it was. Please try again.")
+        return {"item_id": item_id, "status": "failed"}
     finally:
         store.edit_item(organization_id, opportunity_id, item_id, {"chat_status": None})
