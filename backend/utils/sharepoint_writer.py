@@ -231,6 +231,17 @@ def download_drive_item(organization_id: str, drive_id: str, item_id: str) -> by
         return resp.content
 
 
+def describe_drive_item(organization_id: str, drive_id: str, item_id: str) -> dict:
+    account_id = graph_account(sharepoint_entity(organization_id))
+    if not account_id:
+        raise RuntimeError("SharePoint is not connected for this organization.")
+    _status, data = _graph_request("GET", f"drives/{drive_id}/items/{item_id}?$select=name,eTag,cTag,lastModifiedDateTime",
+                                   account_id)
+    if not isinstance(data, dict) or not data.get("name"):
+        raise SharePointWriteError(f"SharePoint has no item {item_id} (status={_status}).")
+    return {"name": data.get("name"), "version": data.get("cTag") or data.get("eTag") or data.get("lastModifiedDateTime") or ""}
+
+
 def edit_url(web_url: str | None) -> str | None:
     """Turn a driveItem webUrl into an 'open in Office-for-the-web, edit mode' link.
 

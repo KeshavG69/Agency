@@ -500,7 +500,7 @@ export interface RequirementItem {
   production?: "write" | "sign" | "price" | "provide";
   gen_status?: "queued" | "writing" | "written" | "failed" | null;
   gen_error?: string | null;
-  chat_status?: "answering" | null; // the writer is answering a question in the document's chat
+  chat_status?: "answering" | "editing" | null; // the writer is answering, or changing one paragraph
   gaps?: string[]; // what a person must fill in or check in the draft
   pages?: number;
   done: boolean;
@@ -662,8 +662,34 @@ export interface WriterChatMessage {
 export interface WriterChat {
   messages: WriterChatMessage[];
   gen_status?: RequirementItem["gen_status"];
-  chat_status?: "answering" | null;
+  chat_status?: "answering" | "editing" | null;
   written: boolean;
+}
+
+/** One piece of the drafted document as it is in the bid folder now (read from the file). */
+export interface PreviewSpan {
+  text: string;
+  flag: boolean; // a [NEEDS: …] / [CHECK: …] review marker
+}
+export type PreviewBlock =
+  | { id: string; kind: "heading"; level: number; text: string; spans: PreviewSpan[]; editable: false }
+  | { id: string; kind: "para" | "bullet"; text: string; spans: PreviewSpan[]; bold_lead: number; editable: boolean }
+  | { id: string; kind: "table"; rows: PreviewSpan[][][]; editable: false };
+export interface WriterPreview {
+  blocks: PreviewBlock[];
+  title: string | null;
+  edit_url: string | null;
+}
+
+export async function getWriterPreview(id: string, itemId: string): Promise<WriterPreview> {
+  const { data } = await apiClient.get(`${reqUrl(id)}/items/${itemId}/preview`);
+  return data;
+}
+
+/** A paragraph picked in the preview: its block id and the words the person saw there. */
+export interface PickedParagraph {
+  block_id: string;
+  text: string;
 }
 
 export async function getWriterChat(id: string, itemId: string): Promise<WriterChat> {
@@ -673,8 +699,13 @@ export async function getWriterChat(id: string, itemId: string): Promise<WriterC
 
 /** Send one message. The server decides: a question is answered (file untouched), a change
  *  rewrites the document. Before the first draft every message is an instruction. */
-export async function sendWriterChat(id: string, itemId: string, message: string): Promise<{ intent: "question" | "change" }> {
-  const { data } = await apiClient.post(`${reqUrl(id)}/items/${itemId}/chat`, { message });
+export async function sendWriterChat(
+  id: string,
+  itemId: string,
+  message: string,
+  target?: PickedParagraph | null,
+): Promise<{ intent: "question" | "change" | "edit" }> {
+  const { data } = await apiClient.post(`${reqUrl(id)}/items/${itemId}/chat`, target ? { message, target } : { message });
   return data;
 }
 

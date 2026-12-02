@@ -257,6 +257,16 @@ def download(organization_id: str, item_id: str) -> bytes:
     return _bytes(f"{_API}/files/{item_id}?alt=media&{_ALL_DRIVES}", account_id)
 
 
+def describe(organization_id: str, item_id: str) -> dict:
+    account_id = account(organization_id)
+    if not account_id:
+        raise RuntimeError("Google Drive is not connected for this organization.")
+    meta = _call("GET", f"{_API}/files/{item_id}?{_ALL_DRIVES}&fields=name,version,modifiedTime", account_id)
+    if not meta:
+        raise SharePointWriteError(f"Google Drive has no file {item_id}: it may have been deleted.")
+    return {"name": meta.get("name"), "version": str(meta.get("version") or meta.get("modifiedTime") or "")}
+
+
 def _roster(permissions: list[dict]) -> dict:
     emails: set[str] = set()
     org_wide = False

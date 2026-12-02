@@ -26,6 +26,8 @@ from app.settings import settings
 from client.library_store import get_library_store
 from client.llm_client import get_chat_llm_agno
 from utils.docx_writer import page_total
+from agent.standards_reviewer import web_search_tool
+from utils.brand import short_name
 from utils.library_tools import library_tools
 from utils.structured import run_structured
 
@@ -127,7 +129,10 @@ _GUIDE = {
 
 
 _RFI_GUIDE = ("This is an RFI: the government wants information, not a proposal. Answer each of its "
-              "questions in order, under its own number. Spend the effort on past performance: use "
+              "questions in order, under its own number: one section per question, its `heading` the "
+              "question as the RFI words it with the RFI's number (\"1. What multiple award vehicles "
+              "do you have?\"), and its first paragraph starting \"{short} Response: \" (the company's "
+              "house style). Spend the effort on past performance: use "
               "find_past_performance_tool, lead with the contracts closest to this work, and put "
               "them in `references`. Be brief. Give no prices unless a question asks for them.")
 
@@ -194,6 +199,16 @@ HOW IT SHOULD READ — like a seasoned proposal manager wrote it, not a chatbot:
   document carries a disclosure marking at all is yours to decide (`disclosure_marking`).
 - Stay within the word budget: it is sized to the page limit.
 
+INDUSTRY STANDARD. Your library holds proposals written years ago. Everything you name (frameworks,
+standards and their versions, regulations, certification schemes, government systems, methods,
+tools, product versions) must be the CURRENT industry or government standard for this work. Old is
+fine while it is still the standard (NIST SP 800-171 Rev 2 for DoD, ITIL, RMF, CPARS); what has been
+superseded is not (DIACAP, DUNS number, DoD 8570, ISO/IEC 27001:2013, ITIL v3, CMMI V1.3), and
+neither is something new that isn't a standard yet. When a library file uses a term you aren't sure
+is still current, check it with search_web before you use it, and write the current standard. Keep
+an old term only when the solicitation uses it, or to describe a change the company made ("migrated
+40 systems from DIACAP to RMF").
+
 Reply with ONLY a JSON object matching this schema (no prose, no code fences):
 {schema}"""
 
@@ -248,7 +263,7 @@ def notes_text(notes: list[dict] | None) -> str:
 
 def write_document(organization_id: str, opp: dict, outline: dict, item: dict, source_text: str,
                    employee_email: str | None = None, *, session_id: str | None = None,
-                   rewrite: bool = False, on_search=None) -> WrittenDocument:
+                   rewrite: bool = False, on_search=None, current_text: str = "") -> WrittenDocument:
     """Draft one checklist item, or rewrite it from the last draft, the problems the checks found
     in it and what the person has told the writer since."""
     company, profile = company_context(organization_id)
@@ -279,13 +294,14 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             # would sit on "Writing…" with its Rewrite button disabled.
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=128000,
                                     reasoning_effort="low", timeout=600),
-            tools=library_tools(organization_id, employee_email, on_call=on_search),
+            tools=[*library_tools(organization_id, employee_email, on_call=on_search),
+                   web_search_tool(lambda q: on_search and on_search("web", q, None), limit=6)],
             instructions=_instructions(company, profile),
             additional_context=context,
             **memory,
         )
 
-    guide = (_RFI_GUIDE if outline.get("solicitation_type") == "rfi"
+    guide = (_RFI_GUIDE.replace("{short}", short_name(company)) if outline.get("solicitation_type") == "rfi"
              else _GUIDE.get(item.get("kind") or "", ""))
     brief = (
         f"BID: {opp.get('title')} ({opp.get('solicitation_number') or 'no number'}), "
@@ -309,6 +325,9 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
     if rewrite:
         flagged = "\n".join(f"- {g}" for g in (item.get("gaps") or [])[:40]) or "- nothing flagged"
         message = (
+            ("THE DOCUMENT AS IT STANDS NOW in the bid folder. People may have edited it by hand or "
+             "changed single paragraphs since your last draft: keep every such change unless "
+             f"what they asked below says otherwise.\n{current_text}\n\n" if current_text else "") +
             "REWRITE this document. Your last draft is above (if you can't see it, write it fresh "
             "from the brief below). Keep what was right; fix what the checks found:\n"
             f"{flagged}{told}\n\nTHE BRIEF:\n{brief}\n\nReturn the whole document as JSON."

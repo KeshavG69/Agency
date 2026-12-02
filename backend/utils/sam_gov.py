@@ -62,6 +62,10 @@ def _redis_client() -> redis.Redis:
     return _redis
 
 
+_FAIL_KEY = "samgov:entity-failed:{uei}"
+_FAIL_SECONDS = 15 * 60
+
+
 def entity_cached(uei: str) -> dict | None:
     """SAM.gov entity for a UEI, cached in Redis FOREVER (no TTL).
 
@@ -78,7 +82,26 @@ def entity_cached(uei: str) -> dict | None:
             return json.loads(hit)
     except Exception as exc:  # noqa: BLE001 — redis down: fall through to a live fetch
         logger.warning("redis get failed (%s); fetching SAM.gov live", exc)
-    details = fetch_entity(uei)  # raises RuntimeError if no API key
+    # A lookup that just failed (expired key, SAM.gov down) fails again at once for a while,
+    # instead of waiting on SAM.gov every time: one paragraph edit looked the company up twice
+    # and spent two minutes on it (2026-12-03). Callers fall back to the saved details.
+    failed = _FAIL_KEY.format(uei=uei)
+    try:
+        why = _redis_client().get(failed)
+        if why is not None:
+            raise RuntimeError(why.decode() if isinstance(why, bytes) else str(why))
+    except RuntimeError:
+        raise
+    except Exception:  # noqa: BLE001 — redis down: just try SAM.gov
+        pass
+    try:
+        details = fetch_entity(uei)  # raises RuntimeError if no API key
+    except RuntimeError as exc:
+        try:
+            _redis_client().set(failed, str(exc), ex=_FAIL_SECONDS)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     try:
         _redis_client().set(key, json.dumps(details))  # no expiry = forever
     except Exception as exc:  # noqa: BLE001
@@ -92,7 +115,7 @@ def invalidate_entity(uei: str) -> None:
     if not uei:
         return
     try:
-        _redis_client().delete(_CACHE_KEY.format(uei=uei))
+        _redis_client().delete(_CACHE_KEY.format(uei=uei), _FAIL_KEY.format(uei=uei))
     except Exception as exc:  # noqa: BLE001
         logger.warning("redis delete failed: %s", exc)
 

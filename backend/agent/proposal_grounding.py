@@ -128,6 +128,16 @@ def _dangling(plain: str) -> bool:
     return not re.search(r"\w", plain) or bool(_OPEN_END.search(plain.strip()))
 
 
+def _proof_for(sentence: str, quotes: list[str]) -> bool:
+    """Do these quotes back `sentence` (they share most of its content words), rather than
+    state something else? A sentence with no words of its own takes any marker."""
+    mine = {w for w in _tokens(re.sub(r"§\d+§", "", sentence)).split() if len(w) > 3}
+    if not mine:
+        return True
+    theirs = {w for q in quotes for w in _tokens(q).split() if len(w) > 3}
+    return len(mine & theirs) >= max(2, 0.3 * min(len(mine), len(theirs) or 1))
+
+
 def _with_quotes(plain: str, quotes: list[str]) -> str:
     body = "; ".join(q.strip().rstrip(".") for q in quotes if q.strip())
     if not body:
@@ -162,6 +172,7 @@ class _Grounder:
         # What the person told the writer counts like the solicitation: restating it isn't an
         # unsourced claim, and a paragraph may cite it as the file `notes`.
         self.solicitation = _tokens(f"{solicitation} {notes}")
+        self._given_numbers = _numbers(f"{solicitation} {notes}")
         self.company = company
         self._texts: dict[str, tuple[str, set[str]]] = {}
         self._parts: dict[tuple[str, str], tuple[str, set[str]]] = {}
@@ -255,12 +266,21 @@ class _Grounder:
             return f" §{len(marks) - 1}§"
 
         sentences = _SENTENCE.split(_CITE.sub(keep, text))
-        # A citation written after the full stop ("…users. [[id|…]]") belongs to the sentence before.
+        # A citation written after the full stop ("…users. [[id|…]]") belongs to the sentence before
+        # — when it is proof FOR that sentence. A marker standing alone whose words are a different
+        # fact is the model writing the fact inside the marker: moving it would delete the fact
+        # (a paragraph edit lost its second sentence that way, 2026-12-03), so it stays, and the
+        # dangling-sentence rule below turns its quoted words into the sentence.
+        orphaned: set[int] = set()  # sentences the model meant to cite, but whose marker is about something else
         for i in range(1, len(sentences)):
             lead = re.match(r"^((?:\s*§\d+§)+)", sentences[i])
-            if lead:
+            if not lead:
+                continue
+            if _proof_for(sentences[i - 1], [marks[int(k)][1] for k in re.findall(r"§(\d+)§", lead.group(1))]):
                 sentences[i - 1] += lead.group(1)
                 sentences[i] = sentences[i][lead.end():]
+            elif not re.search(r"§\d+§", sentences[i - 1]):
+                orphaned.add(i - 1)
         def inline(s: str) -> str:
             """'We also hold [[id|ISO 27001]] status.': the marker sits where words belong."""
             def put(m: re.Match) -> str:
@@ -271,7 +291,7 @@ class _Grounder:
             return re.sub(r"\s*§(\d+)§", put, s)
 
         out = []
-        for s in sentences:
+        for idx, s in enumerate(sentences):
             refs = [marks[int(k)] for k in re.findall(r"§(\d+)§", s)]
             s = inline(s)
             plain = re.sub(r"\s*§\d+§", "", s).strip()
@@ -288,7 +308,7 @@ class _Grounder:
                 if not any(self.proven(plain, sid, q, self.prose_sources) for sid, q in refs):
                     self.gaps.append(f'Not backed by the cited file: "{plain[:160]}"')
                     plain = _flag(plain)
-            elif self._uncited_fact(plain):
+            elif self._uncited_fact(plain) or (idx in orphaned and self._about_us(plain)):
                 self.gaps.append(f'States a company fact with no library source: "{plain[:160]}"')
                 plain = _flag(plain)
             out.append(self.style(plain))
@@ -296,13 +316,29 @@ class _Grounder:
         text = re.sub(r"\s+([,.;:])", r"\1", re.sub(r"([.,;:])\s*,", r"\1", " ".join(out)))
         return re.sub(r"\.{2,}", ".", text)
 
+    def _about_us(self, sentence: str) -> bool:
+        """Does the sentence say something about the company itself (its name, a number that isn't
+        the solicitation's, "has/was …")? Not what it WILL do: that is the approach."""
+        if sentence.startswith(("[NEEDS:", "[CHECK:")):
+            return False
+        if re.search(r"\bwill\b", sentence, re.I) and not re.search(r"\b(has|have|had)\b", sentence, re.I):
+            return False
+        firm = _tokens(self.company.split(",")[0]).split()[:1]
+        return bool((_numbers(sentence) - self._given_numbers)
+                    or re.search(r"\b(has|have|had|was|were|our|we)\b", sentence, re.I)
+                    or (firm and f" {firm[0]} " in f" {_tokens(sentence)} "))
+
     def _uncited_fact(self, sentence: str) -> bool:
         if sentence.startswith(("[NEEDS:", "[CHECK:")) or not _PAST_CLAIM.search(sentence):
             return False
         # A past-tense word alone ("migrated content") isn't a claim: it needs the company, a
         # number, or "has/was" to be saying what the company did.
         firm = _tokens(self.company.split(",")[0]).split()[:1]
-        about_us = (re.search(r"\d", sentence) or re.search(r"\b(has|have|had|was|were)\b", sentence, re.I)
+        # A number only counts when it isn't the solicitation's own ("2,500 users" is the RFQ's
+        # figure, not a claim about the company's past): an approach sentence restating it was
+        # flagged as an unsourced company fact (2026-12-03).
+        own_number = bool(_numbers(sentence) - self._given_numbers)
+        about_us = (own_number or re.search(r"\b(has|have|had|was|were)\b", sentence, re.I)
                     or (firm and f" {firm[0]} " in f" {_tokens(sentence)} "))
         if not about_us:
             return False

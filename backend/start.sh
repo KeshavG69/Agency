@@ -29,11 +29,36 @@ BEAT="celery -A app.worker.celery_app beat --loglevel=info"
 
 echo "Starting Collecct backend with SERVICE_ROLE=${ROLE}"
 
+# Several processes in one container: if ANY of them exits, stop the rest and exit non-zero, so
+# Railway restarts the whole container. Before, a dead (or watchdog-stopped) worker left the web
+# server running and the container "healthy", and nothing ever brought the worker back
+# (utils/worker_watchdog.py; the 6-day freeze of 2026-11-25).
+supervise() {
+  PIDS=""
+  for CMD in "$@"; do
+    $CMD &
+    PIDS="$PIDS $!"
+  done
+  trap 'kill -TERM $PIDS 2>/dev/null; wait; exit 0' TERM INT
+  while :; do
+    for P in $PIDS; do
+      if ! kill -0 "$P" 2>/dev/null; then
+        echo "A backend process (pid $P) exited: stopping the container so it restarts"
+        kill -TERM $PIDS 2>/dev/null
+        sleep 10
+        kill -KILL $PIDS 2>/dev/null
+        exit 1
+      fi
+    done
+    sleep 5
+  done
+}
+
 case "$ROLE" in
   web)         exec $WEB ;;
   worker)      exec $WORKER ;;
   beat)        exec $BEAT ;;
-  worker-beat) $WORKER & exec $BEAT ;;
-  all)         $WORKER & $BEAT & exec $WEB ;;
+  worker-beat) supervise "$WORKER" "$BEAT" ;;
+  all)         supervise "$WORKER" "$BEAT" "$WEB" ;;
   *) echo "Unknown SERVICE_ROLE='${ROLE}' (use web|worker|beat|worker-beat|all)"; exit 1 ;;
 esac

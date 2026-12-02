@@ -1,12 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type PickedParagraph,
+  type PreviewBlock,
+  type PreviewSpan,
   type RequirementItem,
   type WriterChatMessage,
   getDocUrl,
   getWriterChat,
+  getWriterPreview,
   sendWriterChat,
   writeRequirementItem,
 } from "@/lib/data";
@@ -22,8 +26,12 @@ import { useToastStore } from "@/lib/stores/toastStore";
  *   ai        what it said: the summary after a draft, or an answer
  *   user      what the person typed
  *
- * Polls while the writer is busy (writing, or answering) and stops when it's idle. Whether a
+ * Polls while the writer is busy (writing, answering, editing) and stops when it's idle. Whether a
  * message is a question (answered, file untouched) or a change (rewritten) is the server's call.
+ *
+ * Beside the chat, the document itself as it is in the bid folder now (read from the file, so
+ * edits people made in Word show). Click a paragraph to pick it: the next message is about that
+ * paragraph only, and a change rewrites just it, in the file.
  */
 export default function WriterChat({
   oppId,
@@ -38,6 +46,8 @@ export default function WriterChat({
   const toast = useToastStore((s) => s.push);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<PickedParagraph | null>(null);
+  const [showDoc, setShowDoc] = useState(true); // narrow screens show one pane at a time
   const endRef = useRef<HTMLDivElement | null>(null);
   const key = ["writer-chat", oppId, item.id];
 
@@ -46,15 +56,24 @@ export default function WriterChat({
     queryFn: () => getWriterChat(oppId, item.id),
     refetchInterval: (q) => {
       const d = q.state.data;
-      const busy = d?.gen_status === "queued" || d?.gen_status === "writing" || d?.chat_status === "answering";
+      const busy = d?.gen_status === "queued" || d?.gen_status === "writing" || !!d?.chat_status;
       return busy ? 1500 : false;
     },
   });
   const data = chat.data;
   const writing = data?.gen_status === "queued" || data?.gen_status === "writing";
   const answering = data?.chat_status === "answering";
-  const busy = writing || answering;
+  const editing = data?.chat_status === "editing";
+  const busy = writing || answering || editing;
   const messages = data?.messages ?? [];
+
+  const previewKey = ["writer-preview", oppId, item.id];
+  const preview = useQuery({
+    queryKey: previewKey,
+    queryFn: () => getWriterPreview(oppId, item.id),
+    enabled: !!data?.written,
+    staleTime: Infinity, // the file only changes when the writer finishes (refetched below) or a person edits it
+  });
 
   // When the writer goes idle: the checklist row (files, pages, gaps) is stale, and polling has
   // just stopped — so take one more look shortly after, in case a last message landed in between.
@@ -62,6 +81,7 @@ export default function WriterChat({
   useEffect(() => {
     if (wasBusy.current && !busy) {
       void qc.invalidateQueries({ queryKey: queryKeys.requirements(oppId) });
+      void qc.invalidateQueries({ queryKey: ["writer-preview", oppId, item.id] });
       const t = setTimeout(() => void qc.invalidateQueries({ queryKey: ["writer-chat", oppId, item.id] }), 1500);
       wasBusy.current = busy;
       return () => clearTimeout(t);
@@ -79,9 +99,10 @@ export default function WriterChat({
   };
 
   const send = useMutation({
-    mutationFn: (m: string) => sendWriterChat(oppId, item.id, m),
+    mutationFn: (v: { m: string; target: PickedParagraph | null }) => sendWriterChat(oppId, item.id, v.m, v.target),
     onSuccess: () => {
       setText("");
+      setPicked(null);
       refresh();
     },
     onError: (e: unknown) => {
@@ -101,7 +122,7 @@ export default function WriterChat({
     if (!m) return setError("Type a message first.");
     if (busy) return setError("The writer is still working. Send this when it's done.");
     setError(null);
-    send.mutate(m);
+    send.mutate({ m, target: picked });
   };
 
   const file = item.files.find((f) => f.generated);
@@ -122,9 +143,14 @@ export default function WriterChat({
           <div className="min-w-0">
             <div className="wc-title">{item.title}</div>
             <div className="wc-sub">
-              {writing ? "Writing…" : answering ? "Thinking…" : written ? "Chat with the writer" : "Not written yet"}
+              {writing ? "Writing…" : editing ? "Changing a paragraph…" : answering ? "Thinking…" : written ? "Click a paragraph to change just that part" : "Not written yet"}
             </div>
           </div>
+          {written && (
+            <button className="mini-btn wc-pane-toggle" onClick={() => setShowDoc((v) => !v)}>
+              {showDoc ? "Show chat" : "Show document"}
+            </button>
+          )}
           {file && (
             <button
               className="mini-btn"
@@ -144,6 +170,23 @@ export default function WriterChat({
           </button>
         </header>
 
+        <div className={`wc-split ${written ? "has-doc" : ""} ${showDoc ? "doc-first" : "chat-first"}`}>
+        {written && (
+          <DocPreview
+            blocks={preview.data?.blocks}
+            loading={preview.isPending}
+            failed={preview.isError}
+            busy={busy}
+            picked={picked}
+            onPick={(b) => {
+              setPicked(b);
+              setError(null);
+              setShowDoc(false);
+            }}
+            onRetry={() => void preview.refetch()}
+          />
+        )}
+        <div className="wc-chat">
         <div className="wc-body" aria-live="polite">
           {chat.isPending ? (
             <div className="wc-empty">Loading…</div>
@@ -171,13 +214,22 @@ export default function WriterChat({
           )}
           {busy && (
             <div className="wc-working">
-              <span className="spin-dot" aria-hidden /> {writing ? "Working on it…" : "Thinking…"}
+              <span className="spin-dot" aria-hidden /> {writing ? "Working on it…" : editing ? "Changing that paragraph…" : "Thinking…"}
             </div>
           )}
           <div ref={endRef} />
         </div>
 
         <footer className="wc-foot">
+          {picked && (
+            <div className="wc-picked">
+              <span className="wc-picked-label">This paragraph</span>
+              <span className="wc-picked-text">{picked.text}</span>
+              <button className="wc-picked-x" onClick={() => setPicked(null)} aria-label="Unpick the paragraph" title="Unpick">
+                ✕
+              </button>
+            </div>
+          )}
           <textarea
             className="wc-input"
             rows={2}
@@ -187,7 +239,9 @@ export default function WriterChat({
             placeholder={
               busy
                 ? "The writer is working. You can type, and send when it's done."
-                : written
+                : picked
+                  ? "What should change in this paragraph? Or ask why it says this."
+                  : written
                   ? "Ask why it wrote something, or say what to change…"
                   : "Anything the writer should know? Sending this starts the draft."
             }
@@ -209,6 +263,8 @@ export default function WriterChat({
             </button>
           </div>
         </footer>
+        </div>
+        </div>
       </aside>
     </div>
   );
@@ -251,4 +307,115 @@ function Inline({ text }: { text: string }) {
       )}
     </>
   );
+}
+
+/** The document as a page, read from the file. Paragraphs and bullets can be picked; headings
+ *  and tables are shown only (tables hold facts copied from the company's records). */
+function DocPreview({
+  blocks,
+  loading,
+  failed,
+  busy,
+  picked,
+  onPick,
+  onRetry,
+}: {
+  blocks?: PreviewBlock[];
+  loading: boolean;
+  failed: boolean;
+  busy: boolean;
+  picked: PickedParagraph | null;
+  onPick: (p: PickedParagraph) => void;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="wc-doc" aria-label="The document">
+      {busy && <div className="wc-doc-busy">The writer is changing this document. It will refresh when done.</div>}
+      {loading ? (
+        <div className="wc-empty">Opening the file…</div>
+      ) : failed ? (
+        <div className="wc-empty">
+          Couldn&apos;t open the file in the bid folder.
+          <div>
+            <button className="mini-btn" onClick={onRetry}>
+              Try again
+            </button>
+          </div>
+        </div>
+      ) : !blocks?.length ? (
+        <div className="wc-empty">The file is empty or not in the bid folder yet.</div>
+      ) : (
+        <article className="wc-page">
+          {blocks.map((b) => {
+            if (b.kind === "heading") {
+              const H = b.level <= 1 ? "h2" : "h3";
+              return (
+                <H key={b.id} className={`wc-h wc-h${Math.min(b.level, 3)}`}>
+                  <Spans spans={b.spans} />
+                </H>
+              );
+            }
+            if (b.kind === "table") {
+              return (
+                <table key={b.id} className="wc-table">
+                  <tbody>
+                    {b.rows.map((r, i) => (
+                      <tr key={i}>
+                        {r.map((c, j) => (
+                          <td key={j}>
+                            <Spans spans={c} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              );
+            }
+            const isPicked = picked?.block_id === b.id;
+            const pick = () => b.editable && !busy && onPick({ block_id: b.id, text: b.text });
+            return (
+              <p
+                key={b.id}
+                className={`wc-p ${b.kind === "bullet" ? "bullet" : ""} ${b.editable ? "pickable" : ""} ${isPicked ? "picked" : ""}`}
+                role={b.editable ? "button" : undefined}
+                tabIndex={b.editable ? 0 : undefined}
+                title={b.editable ? "Change this paragraph" : undefined}
+                onClick={pick}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), pick())}
+              >
+                <Spans spans={b.spans} boldLead={b.bold_lead} />
+              </p>
+            );
+          })}
+        </article>
+      )}
+    </div>
+  );
+}
+
+/** Text with review markers highlighted, and a bold lead ("Nexagen Response:") when there is one. */
+function Spans({ spans, boldLead = 0 }: { spans: PreviewSpan[]; boldLead?: number }) {
+  let left = boldLead;
+  const out: ReactNode[] = [];
+  spans.forEach((s, i) => {
+    if (s.flag) {
+      out.push(
+        <mark key={i} className="wc-flag">
+          {s.text}
+        </mark>,
+      );
+      return;
+    }
+    if (left > 0) {
+      const head = s.text.slice(0, left);
+      const rest = s.text.slice(left);
+      left -= head.length;
+      out.push(<b key={`${i}b`}>{head}</b>);
+      if (rest) out.push(<span key={i}>{rest}</span>);
+      return;
+    }
+    out.push(<span key={i}>{s.text}</span>);
+  });
+  return <>{out}</>;
 }

@@ -41,6 +41,14 @@ def download(organization_id: str, drive_id: str, item_id: str) -> bytes:
     return sharepoint_writer.download_drive_item(organization_id, drive_id, item_id)
 
 
+def describe(organization_id: str, drive_id: str, item_id: str) -> dict:
+    """{"name", "version"} of a file as it is now. `version` changes whenever anyone saves it, so
+    an edit that took a minute can tell whether someone else saved in between."""
+    if google_drive.is_google(drive_id):
+        return google_drive.describe(organization_id, item_id)
+    return sharepoint_writer.describe_drive_item(organization_id, drive_id, item_id)
+
+
 def list_bid_documents(organization_id: str, folder: dict) -> list[dict]:
     return _holding(folder).list_bid_documents(organization_id, folder)
 

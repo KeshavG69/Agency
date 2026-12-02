@@ -36,6 +36,16 @@ import tasks.sharepoint_tasks  # noqa: E402,F401
 
 celery_app.autodiscover_tasks(packages=["tasks"], force=True)
 
+# Restart the worker if it stops taking jobs (utils/worker_watchdog.py: the 6-day freeze of
+# 2026-11-25). Only in a worker process: beat and the web server import this module too.
+from celery.signals import task_postrun, task_prerun, worker_ready  # noqa: E402
+
+from utils import worker_watchdog  # noqa: E402
+
+task_prerun.connect(worker_watchdog.task_started, weak=False)
+task_postrun.connect(worker_watchdog.task_finished, weak=False)
+worker_ready.connect(lambda **_: worker_watchdog.start(), weak=False)
+
 celery_app.conf.update(
     task_serializer="json",
     result_serializer="json",

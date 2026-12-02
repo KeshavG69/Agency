@@ -110,6 +110,16 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/api/health/worker", tags=["health"])
+def worker_health() -> dict:
+    """Is the background worker taking jobs? From the heartbeat its watchdog leaves every minute
+    (utils/worker_watchdog.py). "stale" means it hasn't checked in, or jobs wait and none starts.
+    Only counts and ages: nothing about the jobs themselves."""
+    from utils.worker_watchdog import read_heartbeat
+
+    return read_heartbeat()
+
+
 @app.get("/api/health/threads", tags=["health"], include_in_schema=False)
 async def thread_health(x_diagnostics_token: str | None = Header(default=None)) -> dict:
     """Who holds the container's threads (utils/thread_report.py), for finding the leak behind
