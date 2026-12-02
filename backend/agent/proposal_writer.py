@@ -26,6 +26,7 @@ from app.settings import settings
 from client.library_store import get_library_store
 from client.llm_client import get_chat_llm_agno
 from utils.docx_writer import page_total
+from agent.standards_reviewer import web_search_tool
 from utils.library_tools import library_tools
 from utils.structured import run_structured
 
@@ -194,6 +195,16 @@ HOW IT SHOULD READ — like a seasoned proposal manager wrote it, not a chatbot:
   document carries a disclosure marking at all is yours to decide (`disclosure_marking`).
 - Stay within the word budget: it is sized to the page limit.
 
+INDUSTRY STANDARD. Your library holds proposals written years ago. Everything you name (frameworks,
+standards and their versions, regulations, certification schemes, government systems, methods,
+tools, product versions) must be the CURRENT industry or government standard for this work. Old is
+fine while it is still the standard (NIST SP 800-171 Rev 2 for DoD, ITIL, RMF, CPARS); what has been
+superseded is not (DIACAP, DUNS number, DoD 8570, ISO/IEC 27001:2013, ITIL v3, CMMI V1.3), and
+neither is something new that isn't a standard yet. When a library file uses a term you aren't sure
+is still current, check it with search_web before you use it, and write the current standard. Keep
+an old term only when the solicitation uses it, or to describe a change the company made ("migrated
+40 systems from DIACAP to RMF").
+
 Reply with ONLY a JSON object matching this schema (no prose, no code fences):
 {schema}"""
 
@@ -279,7 +290,8 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             # would sit on "Writing…" with its Rewrite button disabled.
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=128000,
                                     reasoning_effort="low", timeout=600),
-            tools=library_tools(organization_id, employee_email, on_call=on_search),
+            tools=[*library_tools(organization_id, employee_email, on_call=on_search),
+                   web_search_tool(lambda q: on_search and on_search("web", q, None), limit=6)],
             instructions=_instructions(company, profile),
             additional_context=context,
             **memory,

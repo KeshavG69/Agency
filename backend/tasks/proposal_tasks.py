@@ -116,6 +116,7 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
     from utils import bid_files
     from utils.docx_writer import estimate_pages, front_matter, render
     from utils.rewrite_pass import rewrite_document
+    from agent.standards_reviewer import review_standards
 
     store, crm = get_requirements_store(), get_crm_store()
     row = store.get(organization_id, opportunity_id)
@@ -169,6 +170,17 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
         if unverified:
             gaps.append("Check these figures and numbers, which aren't in your documents: " + ", ".join(unverified))
             say("step", f"Found {len(unverified)} number{'s' if len(unverified) != 1 else ''} that aren't in your documents")
+        # Last, over the final wording AND the facts copied in from the library: is everything it
+        # names the current industry standard? An agent with web search judges; code applies only
+        # what it can prove is there, never rewrites a fact, and never lets this cost the draft.
+        beat()
+        found, n = review_standards(doc, source, item.get("title") or doc.title,
+                                    on_search=lambda q: say("step", _search_line("web", q, None)))
+        gaps = found + gaps  # first: they're what a reviewer most easily misses
+        changed = n.get("replaced", 0) + n.get("removed", 0)
+        say("step", "Checked every framework, standard and tool against current industry practice"
+                    + (": the check didn't run" if n.get("failed") else
+                       f": {changed} updated, {n.get('flagged', 0)} for you to check" if found else ": all current"))
         content = render(doc, opp.get("solicitation_number"), row.get("format_rules"),
                          _cover_meta(opp, row, card, employee_email, source, item), item.get("page_limit"))
 
@@ -249,9 +261,11 @@ _SEARCHED = {
 }
 
 
-def _search_line(kind: str, query: str, found: int) -> str:
-    where, one, many = _SEARCHED.get(kind, ("your library", "result", "results"))
+def _search_line(kind: str, query: str, found: int | None) -> str:
     q = " ".join((query or "").split())[:80]
+    if kind == "web" or found is None:
+        return f"Searched the web for “{q}”"
+    where, one, many = _SEARCHED.get(kind, ("your library", "result", "results"))
     return (f"Searched {where} for “{q}”: "
             + (f"{found} {one if found == 1 else many}" if found else "nothing matched"))
 
