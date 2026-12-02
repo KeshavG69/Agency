@@ -27,6 +27,7 @@ from client.library_store import get_library_store
 from client.llm_client import get_chat_llm_agno
 from utils.docx_writer import page_total
 from agent.standards_reviewer import web_search_tool
+from utils.brand import short_name
 from utils.library_tools import library_tools
 from utils.structured import run_structured
 
@@ -128,7 +129,10 @@ _GUIDE = {
 
 
 _RFI_GUIDE = ("This is an RFI: the government wants information, not a proposal. Answer each of its "
-              "questions in order, under its own number. Spend the effort on past performance: use "
+              "questions in order, under its own number: one section per question, its `heading` the "
+              "question as the RFI words it with the RFI's number (\"1. What multiple award vehicles "
+              "do you have?\"), and its first paragraph starting \"{short} Response: \" (the company's "
+              "house style). Spend the effort on past performance: use "
               "find_past_performance_tool, lead with the contracts closest to this work, and put "
               "them in `references`. Be brief. Give no prices unless a question asks for them.")
 
@@ -297,7 +301,7 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             **memory,
         )
 
-    guide = (_RFI_GUIDE if outline.get("solicitation_type") == "rfi"
+    guide = (_RFI_GUIDE.replace("{short}", short_name(company)) if outline.get("solicitation_type") == "rfi"
              else _GUIDE.get(item.get("kind") or "", ""))
     brief = (
         f"BID: {opp.get('title')} ({opp.get('solicitation_number') or 'no number'}), "

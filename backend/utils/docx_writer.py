@@ -22,8 +22,13 @@ from docx.shared import Inches, Pt, RGBColor
 
 _GAP = re.compile(r"(\[(?:NEEDS|CHECK):[^\]]*\])")
 _DEFAULT_FONT, _DEFAULT_SIZE = "Times New Roman", 12
-_NAVY = RGBColor(0x1F, 0x38, 0x64)
-_NAVY_HEX, _PALE_HEX = "1F3864", "DCE3EF"
+# Nexagen's house colours (PRiMES 2, 2026): headings and table captions navy, cover lines blue.
+_NAVY = RGBColor(0x28, 0x4C, 0x82)
+_TITLE = RGBColor(0x1B, 0x36, 0x5D)
+_BLUE = RGBColor(0x00, 0x66, 0x99)
+_NAVY_HEX, _PALE_HEX = "284C82", "DCE3EF"
+# "Nexagen Response:" — how the company opens each RFI answer; printed bold.
+_RESPONSE = re.compile(r"^([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,3} Response:)\s*")
 
 # FAR 52.215-1(e), the standard legend for proposal data (public regulation text).
 _LEGEND = ("This proposal includes data that shall not be disclosed outside the Government and "
@@ -138,7 +143,88 @@ def _tabs(paragraph, width: float, centre: bool = False) -> None:
     stops = paragraph.paragraph_format.tab_stops
     if centre:
         stops.add_tab_stop(Inches(width / 2), WD_TAB_ALIGNMENT.CENTER)
+    else:  # Word's Header style carries a centre stop at 3.25": text meant for the right landed there
+        stops.add_tab_stop(Inches(3.25), WD_TAB_ALIGNMENT.CLEAR)
     stops.add_tab_stop(Inches(width), WD_TAB_ALIGNMENT.RIGHT)
+
+
+def _plain_font(style, font: str) -> None:
+    """Make `font` stick. Word's built-in heading styles name a theme font (asciiTheme…), which
+    wins over w:ascii — so a heading set to Times New Roman still showed in Calibri Light."""
+    rpr = style.element.get_or_add_rPr()
+    fonts = rpr.find(qn("w:rFonts"))
+    if fonts is None:
+        fonts = OxmlElement("w:rFonts")
+        rpr.insert(0, fonts)
+    for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+        fonts.attrib.pop(qn(attr), None)
+    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+        fonts.set(qn(attr), font)
+
+
+def _float_behind(run, image_path, page_width_in: float, page_height_in: float) -> None:
+    """Put an image behind the text at the very bottom of the page, full page width (the cover's
+    band). python-docx only adds inline pictures, so the inline is rewritten as an anchor."""
+    shape = run.add_picture(str(image_path), width=Inches(page_width_in))
+    inline = shape._inline
+    cx, cy = int(inline.extent.cx), int(inline.extent.cy)
+    top = int(Inches(page_height_in)) - cy
+    graphic = inline.find(qn("a:graphic"))
+    doc_pr = inline.find(qn("wp:docPr"))
+    anchor = OxmlElement("wp:anchor")
+    for k, v in dict(distT="0", distB="0", distL="0", distR="0", simplePos="0", relativeHeight="0",
+                     behindDoc="1", locked="1", layoutInCell="1", allowOverlap="1").items():
+        anchor.set(k, v)
+    simple = OxmlElement("wp:simplePos"); simple.set("x", "0"); simple.set("y", "0")
+    anchor.append(simple)
+    for tag, offset in (("wp:positionH", 0), ("wp:positionV", top)):
+        pos = OxmlElement(tag); pos.set("relativeFrom", "page")
+        off = OxmlElement("wp:posOffset"); off.text = str(offset)
+        pos.append(off); anchor.append(pos)
+    ext = OxmlElement("wp:extent"); ext.set("cx", str(cx)); ext.set("cy", str(cy)); anchor.append(ext)
+    eff = OxmlElement("wp:effectExtent")
+    for k in ("l", "t", "r", "b"):
+        eff.set(k, "0")
+    anchor.append(eff)
+    anchor.append(OxmlElement("wp:wrapNone"))
+    anchor.append(doc_pr)
+    anchor.append(OxmlElement("wp:cNvGraphicFramePr"))
+    anchor.append(graphic)
+    inline.getparent().replace(inline, anchor)
+
+
+def _soft_grid(table) -> None:
+    """Thin grey rules and left-aligned cells, as in Nexagen's tables (justified cell text
+    stretched the words apart)."""
+    tbl_pr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{edge}")
+        el.set(qn("w:val"), "single"); el.set(qn("w:sz"), "4"); el.set(qn("w:color"), "BFBFBF")
+        borders.append(el)
+    tbl_pr.append(borders)
+    for row in table.rows:
+        for cell in row.cells:
+            for p in cell.paragraphs:
+                p.alignment = 0
+
+
+def _widths(table, inches: list[float]) -> None:
+    """Fixed column widths that Word and LibreOffice both keep."""
+    table.autofit = False
+    for col, w in zip(table.columns, inches):
+        col.width = Inches(w)
+    for row in table.rows:
+        for cell, w in zip(row.cells, inches):
+            cell.width = Inches(w)
+
+
+def _no_borders(table) -> None:
+    tbl_pr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{edge}"); el.set(qn("w:val"), "nil"); borders.append(el)
+    tbl_pr.append(borders)
 
 
 class _Builder:
@@ -148,18 +234,49 @@ class _Builder:
         self.tables = 0
         normal = self.d.styles["Normal"]
         normal.font.name, normal.font.size = font, Pt(size)
+        _plain_font(normal, font)
         normal.paragraph_format.space_after = Pt(6)
+        normal.paragraph_format.alignment = 3  # justified, as every Nexagen volume is
         for name, extra in (("Title", 6), ("Heading 1", 2), ("Heading 2", 1), ("Heading 3", 0)):
             st = self.d.styles[name]
             st.font.name, st.font.size, st.font.bold = font, Pt(size + extra), True
+            _plain_font(st, font)
             st.font.color.rgb = _NAVY
             st.paragraph_format.space_before, st.paragraph_format.space_after = Pt(10), Pt(4)
-        self.d.styles["List Bullet"].font.name = font
+            st.paragraph_format.alignment = 0
+        for name in ("List Bullet", "Header", "Footer"):
+            self.d.styles[name].font.name = font
+            _plain_font(self.d.styles[name], font)
 
     def para(self, text: str, **kw):
         p = self.d.add_paragraph()
+        m = _RESPONSE.match(text or "") if not kw else None
+        if m:  # "Nexagen Response:" in bold, the answer after it
+            _runs(p, m.group(1) + " ", bold=True)
+            text = text[m.end():]
         _runs(p, text, **kw)
         return p
+
+    def cover_top(self, title: str, lines: list[tuple[str, int, RGBColor]], logo, logo_in: float,
+                  title_size: int) -> None:
+        """Title and its lines on the left, the logo on the right, no rules (PRiMES 2 cover)."""
+        t = self.d.add_table(rows=1, cols=2 if logo else 1)
+        _no_borders(t)
+        left = t.rows[0].cells[0]
+        p = left.paragraphs[0]
+        p.alignment = 0
+        _runs(p, title, bold=True, size=title_size, color=_TITLE)
+        for text, size, color in lines:
+            q = left.add_paragraph()
+            q.alignment = 0
+            _runs(q, text, bold=True, size=size, color=color)
+        if logo:
+            right = t.rows[0].cells[1]
+            right.paragraphs[0].alignment = 2
+            right.paragraphs[0].add_run().add_picture(str(logo), width=Inches(logo_in))
+            _widths(t, [6.5 - logo_in - 0.3, logo_in + 0.3])
+        else:
+            _widths(t, [6.5])
 
     def caption(self, title: str) -> str:
         self.tables += 1
@@ -184,6 +301,7 @@ class _Builder:
         for row in rows:
             for cell, text in zip(t.add_row().cells, list(row) + [""] * (cols - len(row))):
                 _runs(cell.paragraphs[0], str(text), size=self.size - 1)
+        _soft_grid(t)
         self.d.add_paragraph()
 
     def kv(self, title: str | None, pairs: list[tuple[str, str]], label_width: float = 1.8) -> None:
@@ -202,8 +320,8 @@ class _Builder:
             _shade(a, _PALE_HEX)
             for i, line in enumerate(str(value or "").split("\n")):
                 _runs(b.paragraphs[0] if i == 0 else b.add_paragraph(), line, size=self.size - 1)
-        for row in t.rows:
-            row.cells[0].width = Inches(label_width)
+        _soft_grid(t)
+        _widths(t, [label_width, 6.5 - label_width])
         self.d.add_paragraph()
 
     def box(self, text: str, italic: bool = True) -> None:
@@ -211,6 +329,7 @@ class _Builder:
         t.style = "Table Grid"
         cell = t.rows[0].cells[0]
         _shade(cell, "F2F2F2")
+        _soft_grid(t)
         run = cell.paragraphs[0].add_run(text)
         run.italic, run.font.size = italic, Pt(max(9, self.size - 2))
 
@@ -226,10 +345,21 @@ def render(doc, solicitation: str | None, format_rules: dict | None, meta: dict 
     margin = margin_from(rules.get("margins"))
     cover, contents = front_matter(page_limit, rules.get("page_counting"))
     company = meta.get("company") or {}
-    company_name = company.get("name") or "[NEEDS: company name]"
+    from utils.brand import COVER_BAND, display_name, logo_for, looks_internal
+
+    legal = display_name(company.get("name"))
+    # Never the org's internal handle ("parth-parikh-org"): the government sees this line.
+    company_name = legal if not looks_internal(legal) else \
+        "[NEEDS: company legal name: add the UEI in Organisation settings]"
+    logo = logo_for(legal) if not looks_internal(legal) else None
     bid = meta.get("bid_title") or ""
     volume = meta.get("volume") or doc.title  # the checklist's short name, not the model's long title
-    short_bid = bid if len(bid) <= 60 else bid[:57].rstrip() + "…"
+    # The header's right side is the program's short name (Nexagen: "PRiMES 2"). A long notice
+    # title ran into the company name, so it is cut at a word, before any " - " tail.
+    head = re.split(r"\s+[-–—:]\s+", bid)[0] if len(bid) > 40 else bid
+    if len(head) < 12:  # "OSW - DCSA - …": the part before the dash is a code, not the name
+        head = bid
+    short_bid = head if len(head) <= 40 else head[:40].rsplit(" ", 1)[0].rstrip(",;") + "…"
     sol = solicitation or ""
     today = meta.get("date") or date.today().strftime("%B %-d, %Y")
 
@@ -261,35 +391,48 @@ def render(doc, solicitation: str | None, format_rules: dict | None, meta: dict 
         r = note.add_run(_SHEET_NOTE)
         r.italic, r.font.size = True, Pt(max(8, size - 3))
 
+    title_lines = []
+    if sol:
+        title_lines.append((f"Solicitation Number: {sol}", size + 2, _BLUE))
+    title_lines.append((volume, size + 2, _BLUE))
+    poc = meta.get("poc") or "[NEEDS: company point of contact: name, phone, email]"
+    submitted = "\n".join(x for x in (company_name, *company.get("address_lines", []),
+                                      company.get("website")) if x)
+    pairs = [("Submitted by", submitted), ("Company POC", poc),
+             ("CAGE Code", company.get("cage") or "[NEEDS: CAGE code]"),
+             ("Unique Entity ID", company.get("uei") or "[NEEDS: UEI]")]
+    if meta.get("vehicle"):
+        pairs.append(("Contract vehicle", meta["vehicle"]))
+    legend = " ".join(x for x in (meta.get("validity"), _LEGEND if marking else None) if x)
+
     if cover:
+        # The PRiMES 2 cover: title left and logo right, the bid's number and volume in blue, the
+        # set-aside line, the Submitted-by table, the legend, and the light-blue/navy band at the
+        # foot. No running header on it.
         sec.different_first_page_header_footer = True
         cf = sec.first_page_footer.paragraphs[0]
         _tabs(cf, width, centre=True)
+        if COVER_BAND.exists():
+            _float_behind(cf.add_run(), COVER_BAND, sec.page_width.inches, sec.page_height.inches)
         _runs(cf, f"{today}\t{marking}", size=size - 2)
-        for _ in range(3):
-            d.add_paragraph()
-        b.para(bid or doc.title, bold=True, size=size + 14, color=_NAVY)
-        if sol:
-            b.para(f"Solicitation Number: {sol}", bold=True, size=size + 2, color=_NAVY)
-        b.para(volume, bold=True, size=size + 2, color=_NAVY)
+        d.add_paragraph()
+        b.cover_top(bid or doc.title, title_lines, logo, 1.7, size + 14)
         if meta.get("agency"):
             b.para(meta["agency"], size=size)
         if company.get("designation"):
-            b.para(company["designation"], bold=True, size=size, color=_NAVY)
+            b.para(company["designation"], bold=True, size=size, color=_BLUE)
         d.add_paragraph()
-        poc = meta.get("poc") or "[NEEDS: company point of contact: name, phone, email]"
-        submitted = "\n".join(x for x in (company_name, *company.get("address_lines", []),
-                                          company.get("website")) if x)
-        pairs = [("Submitted by", submitted), ("Company POC", poc),
-                 ("CAGE Code", company.get("cage") or "[NEEDS: CAGE code]"),
-                 ("Unique Entity ID", company.get("uei") or "[NEEDS: UEI]")]
-        if meta.get("vehicle"):
-            pairs.append(("Contract vehicle", meta["vehicle"]))
         b.kv(None, pairs)
-        legend = " ".join(x for x in (meta.get("validity"), _LEGEND if marking else None) if x)
         if legend:
             b.box(legend)
         d.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    elif meta.get("rfi"):
+        # A page-limited RFI whose cover counts: the same block, compact, at the top of page one
+        # (Nexagen's RFI responses open with it), so it costs half a page, not a page.
+        b.cover_top(bid or doc.title, title_lines, logo, 1.0, size + 6)
+        if company.get("designation"):
+            b.para(company["designation"], bold=True, size=size - 1, color=_BLUE)
+        b.kv(None, pairs)
 
     if contents:
         b.para("Table of Contents", bold=True, size=size + 2, color=_NAVY)

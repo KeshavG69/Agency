@@ -81,6 +81,7 @@ def _cover_meta(opp: dict, row: dict, card: dict, employee_email: str | None, so
         "company": card, "bid_title": opp.get("title"), "agency": opp.get("agency"),
         "volume": item.get("title"), "kind": item.get("kind"),
         "vehicle": opp.get("contract_vehicle"), "poc": poc,
+        "rfi": row.get("solicitation_type") == "rfi",
         "validity": f"This proposal is valid for {m.group(1)} calendar days from submission." if m else None,
     }
 
