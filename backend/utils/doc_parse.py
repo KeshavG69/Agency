@@ -70,12 +70,15 @@ def _download_name(resp: "httpx.Response") -> str | None:
 
 def parse_document(
     src: str, *, max_chars: int | None = None, timeout: float = 60.0,
-    filename: str | None = None,
+    filename: str | None = None, strict: bool = False,
 ) -> str | None:
     """Parse a document at `src` (URL or local path) -> Markdown text.
 
     Returns None on any failure (download or parse) so ingestion never breaks on
     one bad document. `max_chars` optionally truncates very large documents.
+    `strict=True` raises a parser failure instead, so a caller that can retry tells a crash
+    ("can't start new thread", LibreOffice dying) from a file that really has no text: the
+    Library reported 13 good Word files as "may be a scan" after one such burst (2026-11-10).
 
     WHY A DOWNLOAD IS WRITTEN TO A TEMP FILE. LiteParse accepts raw bytes for PDF ONLY (its own
     docstring: "Path to the document file, or raw PDF bytes"). Every other format needs a path
@@ -131,6 +134,8 @@ def parse_document(
         text = (result.text or "").strip()
     except Exception as exc:  # noqa: BLE001 — never let a bad doc break ingestion
         logger.warning("parse_document failed for %s: %s", (filename or src)[:120], exc)
+        if strict:
+            raise
         return None
     finally:
         if tmp_path:

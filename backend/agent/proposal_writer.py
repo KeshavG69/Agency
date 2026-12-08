@@ -27,6 +27,7 @@ from client.library_store import get_library_store
 from client.llm_client import get_chat_llm_agno
 from utils.docx_writer import page_total
 from agent.standards_reviewer import web_search_tool
+from agent.writer_helpers import helper_tool
 from utils.brand import short_name
 from utils.library_tools import library_tools
 from utils.structured import run_structured
@@ -199,6 +200,17 @@ HOW IT SHOULD READ — like a seasoned proposal manager wrote it, not a chatbot:
   document carries a disclosure marking at all is yours to decide (`disclosure_marking`).
 - Stay within the word budget: it is sized to the page limit.
 
+HELPERS. You can start helpers with start_helpers: sub-agents that each research and draft one part
+of this document at the same time, then hand you their drafts. Use them the way a proposal manager
+uses section writers: when the document has several distinct questions or sections that each need
+their own research and full attention (an RFI's questions, the factors of a volume), give each
+helper one, with the exact question, what to research and a word budget. Do short, simple parts
+yourself. Then EDIT the drafts into one document: keep their [[file|quote]] citations, cut
+repetition between parts, make it one voice, and keep it within the word budget. You decide whether
+to use helpers at all, and how many. A gentle steer from experience: when an RFI or a volume asks
+several distinct questions, answers written one question at a time with their own research come
+out deeper and more specific than one pass over everything, so lean toward helpers there.
+
 INDUSTRY STANDARD. Your library holds proposals written years ago. Everything you name (frameworks,
 standards and their versions, regulations, certification schemes, government systems, methods,
 tools, product versions) must be the CURRENT industry or government standard for this work. Old is
@@ -295,7 +307,9 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=128000,
                                     reasoning_effort="low", timeout=600),
             tools=[*library_tools(organization_id, employee_email, on_call=on_search),
-                   web_search_tool(lambda q: on_search and on_search("web", q, None), limit=6)],
+                   web_search_tool(lambda q: on_search and on_search("web", q, None), limit=6),
+                   # Sub-agents the writer starts when IT decides to (agent/writer_helpers.py).
+                   helper_tool(organization_id, employee_email, company, profile, context, on_search)],
             instructions=_instructions(company, profile),
             additional_context=context,
             **memory,

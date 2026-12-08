@@ -266,6 +266,12 @@ _SEARCHED = {
 
 def _search_line(kind: str, query: str, found: int | None) -> str:
     q = " ".join((query or "").split())[:80]
+    if kind == "helper":  # the writer started a sub-agent (agent/writer_helpers.py)
+        task = " ".join((query or "").split())
+        return f"Started helper {found}: {task[:140] + ('…' if len(task) > 140 else '')}"
+    if "@" in kind:  # a helper's own search
+        base, who = kind.split("@", 1)
+        return f"Helper {who}: " + _search_line(base, query, found)[0].lower() + _search_line(base, query, found)[1:]
     if kind == "web" or found is None:
         return f"Searched the web for “{q}”"
     where, one, many = _SEARCHED.get(kind, ("your library", "result", "results"))

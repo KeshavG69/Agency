@@ -39,7 +39,9 @@ def _parse_bytes(content: bytes, ext: str | None, name: str) -> str | None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(content)
-        return parse_document(path, filename=name)
+        # strict: a parser crash raises (and the task retries it), so only a file that really
+        # has no text is reported as "no readable text".
+        return parse_document(path, filename=name, strict=True)
     finally:
         try:
             os.unlink(path)
