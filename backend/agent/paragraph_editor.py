@@ -63,7 +63,7 @@ Reply with ONLY a JSON object matching this schema (no prose, no code fences):
 
 def rewrite_paragraph(organization_id: str, item: dict, paragraph: str, instruction: str,
                       heading: str, before: str, after: str, solicitation: str,
-                      employee_email: str | None = None, on_search=None) -> ParagraphEdit:
+                      employee_email: str | None = None, on_search=None, voice: str = "") -> ParagraphEdit:
     company, profile = company_context(organization_id)
 
     def build() -> Agent:
@@ -74,7 +74,7 @@ def rewrite_paragraph(organization_id: str, item: dict, paragraph: str, instruct
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=8000, timeout=180),
             tools=[*library_tools(organization_id, employee_email, on_call=on_search),
                    web_search_tool(lambda q: on_search and on_search("web", q, None), limit=4)],
-            instructions=_instructions(company, profile),
+            instructions=_instructions(company, profile) + (f"\n\n{voice}" if voice else ""),
             additional_context=(f"SOLICITATION (excerpt):\n{(solicitation or '')[:40000]}"),
         )
 

@@ -219,7 +219,7 @@ def _parse(content: str, n: int) -> list[str] | None:
 
 
 @observe(name="rewrite-pass", as_type="generation")
-def _call(passages: list[str], harder: bool) -> list[str] | None:
+def _call(passages: list[str], harder: bool, voice: str = "") -> list[str] | None:
     """One batch reworded, or None. Raises on a transport error."""
     base = (settings.REWRITE_BASE_URL or settings.OPENROUTER_BASE_URL).rstrip("/")
     key = (settings.LLM_API_KEY or "local") if settings.REWRITE_BASE_URL else settings.OPENROUTER_API_KEY
@@ -227,7 +227,7 @@ def _call(passages: list[str], harder: bool) -> list[str] | None:
     body: dict = {
         "model": settings.REWRITE_MODEL,
         "messages": [
-            {"role": "system", "content": _SYSTEM + (_HARDER if harder else "")},
+            {"role": "system", "content": _SYSTEM + _voice_rule(voice) + (_HARDER if harder else "")},
             {"role": "user", "content": f"{len(passages)} passages:\n"
                                         + json.dumps({"passages": passages}, ensure_ascii=False)},
         ],
@@ -259,12 +259,12 @@ def _call(passages: list[str], harder: bool) -> list[str] | None:
                   len(passages))
 
 
-def _attempt(passages: list[str], harder: bool) -> list[str] | None:
+def _attempt(passages: list[str], harder: bool, voice: str = "") -> list[str] | None:
     for wait in (0, 5, 15, 30):
         if wait:
             time.sleep(wait)  # the pinned hosts rate-limit (429) in bursts
         try:
-            got = _call(passages, harder)
+            got = _call(passages, harder, voice)
             if got is not None:
                 return got
         except Exception as exc:  # noqa: BLE001 — a failed batch keeps the writer's wording
@@ -287,8 +287,19 @@ def _batches(indexes: list[int], slots: list[Slot]) -> list[list[int]]:
 
 # ---- the entry point ---------------------------------------------------------------------------
 
-def rewrite_document(doc) -> list[str]:
-    """Reword `doc`'s prose in place. Returns lines for the reviewer (none when all went through)."""
+def _voice_rule(voice: str) -> str:
+    """The company's own voice (agent/voice_profile.py), so rewording moves the text TOWARD how
+    the company writes instead of toward neutral English. Every rule above still holds."""
+    if not voice:
+        return ""
+    return ("\n\nTHE COMPANY'S VOICE. Reword so each passage sounds like this company wrote it, "
+            "following how it writes below. Every rule above still holds (facts, numbers, names, "
+            "labels and markers stay exactly as they are); take no fact from this.\n" + voice[:4000])
+
+
+def rewrite_document(doc, voice: str = "") -> list[str]:
+    """Reword `doc`'s prose in place, toward the company's `voice` when there is one. Returns lines
+    for the reviewer (none when all went through)."""
     if not settings.REWRITE_MODEL:
         return []
     if not settings.REWRITE_BASE_URL and not settings.OPENROUTER_API_KEY:
@@ -305,7 +316,7 @@ def rewrite_document(doc) -> list[str]:
     for harder in (False, True):
         batches = _batches(pending, slots)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            outputs = list(pool.map(lambda b: _attempt([slots[i][0] for i in b], harder), batches))
+            outputs = list(pool.map(lambda b: _attempt([slots[i][0] for i in b], harder, voice), batches))
         pending = []
         for batch, got in zip(batches, outputs):
             for j, i in enumerate(batch):

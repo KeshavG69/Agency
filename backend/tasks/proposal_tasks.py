@@ -118,6 +118,7 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
     from utils.docx_writer import estimate_pages, front_matter, render
     from utils.rewrite_pass import rewrite_document
     from agent.standards_reviewer import review_standards
+    from agent.voice_profile import check_voice
 
     store, crm = get_requirements_store(), get_crm_store()
     row = store.get(organization_id, opportunity_id)
@@ -146,9 +147,13 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
         say("step", f"Writing “{item.get('title')}”" + (f" (page limit: {item.get('page_limit')})"
                                                        if item.get("page_limit") else ""))
         current = _current_text(organization_id, item) if rewrite else ""
+        # Write in the company's own voice, learned from proposals it wrote (agent/voice_profile.py).
+        voice, learned_from = _voice_for(organization_id, item)
+        if learned_from:
+            say("step", f"Writing in your company's voice (learned from {learned_from} of its own documents)")
         doc = write_document(organization_id, opp, row, item, source, employee_email,
                              session_id=writer_session_id(opportunity_id, item_id), rewrite=rewrite,
-                             current_text=current,
+                             current_text=current, voice=voice,
                              on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)))
         if doc.choices:
             say("thinking", "\n".join(f"• {c}" for c in doc.choices))
@@ -166,8 +171,12 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
         # markers are gone, the facts are in) and before the number check, which so also covers
         # the new wording.
         beat()
-        gaps += rewrite_document(doc)
+        gaps += rewrite_document(doc, voice)
         say("step", "Reworded the text so it reads like your team wrote it")
+        if voice:
+            off = check_voice(doc, voice)
+            gaps += off
+            say("step", "Checked it sounds like your company" + (f": {len(off)} paragraph(s) to look at" if off else ": it does"))
         beat()
         unverified = unverified_numbers(doc, organization_id, f"{source}\n{notes}")
         if unverified:
@@ -300,6 +309,19 @@ ANSWERING = "answering"
 EDITING = "editing"
 
 
+def _voice_for(organization_id: str, item: dict) -> tuple[str, int]:
+    """The voice section for the writer, and how many documents it was learned from. ("", 0) when
+    the company has none yet; never raises, so a write never waits on it failing."""
+    from agent.voice_profile import writer_block
+
+    try:
+        return writer_block(organization_id, f"{item.get('title') or ''} {item.get('detail') or ''}",
+                            item.get("kind"))
+    except Exception:  # noqa: BLE001
+        logger.exception("Voice: couldn't build the writer's voice section")
+        return "", 0
+
+
 def _current_file(organization_id: str, item: dict) -> tuple[dict, bytes] | None:
     """(document row, bytes) of this item's drafted file as it is in storage now, or None."""
     from utils import bid_files
@@ -398,8 +420,9 @@ def edit_paragraph_task(self, opportunity_id: str, organization_id: str, item_id
             return {"item_id": item_id, "status": "changed"}
         say("step", "Read the paragraph and the ones around it" + (f" in “{heading}”" if heading else ""))
         source = store.source_text(organization_id, opportunity_id)
+        voice, _ = _voice_for(organization_id, item)
         edit = rewrite_paragraph(organization_id, item, seen_text, instruction, heading, before, after,
-                                 source, employee_email,
+                                 source, employee_email, voice=voice,
                                  on_search=lambda kind, q, n: say("step", _search_line(kind, q, n)))
         beat()
         # The same gates as a full draft, on a one-paragraph document.
@@ -413,7 +436,7 @@ def edit_paragraph_task(self, opportunity_id: str, organization_id: str, item_id
         say("step", "Checked the new paragraph's company facts against their source files"
                     + (f": {len(gaps)} to look at" if gaps else ": all backed"))
         beat()
-        gaps += rewrite_document(mini)
+        gaps += rewrite_document(mini, voice)
         unverified = unverified_numbers(mini, organization_id, f"{source}\n{notes}")
         if unverified:
             gaps.append("Check these figures and numbers, which aren't in your documents: " + ", ".join(unverified))
