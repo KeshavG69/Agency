@@ -65,6 +65,7 @@ import AddOpportunityModal from "./AddOpportunityModal";
 import AssignModal from "./AssignModal";
 import ContactReviewModal from "./ContactReviewModal";
 import SharePointFolderPicker from "./SharePointFolderPicker";
+import VoiceSettings from "./VoiceSettings";
 import SideNav from "./SideNav";
 import PipelineBoard from "./PipelineBoard";
 import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
@@ -3169,6 +3170,8 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
                 {orgMsg && <span style={{ color: "var(--bid-ink)", fontSize: 13 }}>{orgMsg}</span>}
               </div>
             </div>
+
+            <VoiceSettings isAdmin={isAdmin} />
 
             {org?.workflow && (
               <WorkflowSettings

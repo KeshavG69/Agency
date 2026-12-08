@@ -138,6 +138,19 @@ _RFI_GUIDE = ("This is an RFI: the government wants information, not a proposal.
               "them in `references`. Be brief. Give no prices unless a question asks for them.")
 
 
+def _response_name(company: str, voice: str = "") -> str:
+    """The name an RFI answer is signed with ("Nexagen Response:"). Never the org's internal
+    handle: without a UEI the company name IS that handle, and every answer began
+    "parth-parikh-org Response:" (2026-12-09). Then use the name the company's own documents use,
+    as the learned voice records it, or a placeholder the reviewer can't miss."""
+    from utils.brand import looks_internal
+
+    if company and not looks_internal(company):
+        return short_name(company)
+    m = re.search(r'"(?:Team )?([A-Z][A-Za-z0-9&.-]{2,})"', voice or "")
+    return m.group(1) if m else "[NEEDS: company name]"
+
+
 def _page_budget(page_limit: str | None) -> tuple[int | None, int]:
     """(page limit, target words)."""
     pages = page_total(page_limit)
@@ -275,10 +288,16 @@ def notes_text(notes: list[dict] | None) -> str:
 
 def write_document(organization_id: str, opp: dict, outline: dict, item: dict, source_text: str,
                    employee_email: str | None = None, *, session_id: str | None = None,
-                   rewrite: bool = False, on_search=None, current_text: str = "") -> WrittenDocument:
+                   rewrite: bool = False, on_search=None, current_text: str = "",
+                   voice: str = "") -> WrittenDocument:
     """Draft one checklist item, or rewrite it from the last draft, the problems the checks found
     in it and what the person has told the writer since."""
     company, profile = company_context(organization_id)
+    from utils.brand import looks_internal
+
+    if looks_internal(company):  # no UEI yet: the org's handle, which must never reach the page
+        named = _response_name(company, voice)
+        company = named if not named.startswith("[") else "the company"
     _, words = _page_budget(item.get("page_limit"))
     notes = notes_text(item.get("writer_notes"))
 
@@ -309,13 +328,15 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             tools=[*library_tools(organization_id, employee_email, on_call=on_search),
                    web_search_tool(lambda q: on_search and on_search("web", q, None), limit=6),
                    # Sub-agents the writer starts when IT decides to (agent/writer_helpers.py).
-                   helper_tool(organization_id, employee_email, company, profile, context, on_search)],
-            instructions=_instructions(company, profile),
+                   helper_tool(organization_id, employee_email, company, profile,
+                               f"{context}\n\n{voice}" if voice else context, on_search)],
+            # The company's own voice (agent/voice_profile.py) goes after the house rules.
+            instructions=_instructions(company, profile) + (f"\n\n{voice}" if voice else ""),
             additional_context=context,
             **memory,
         )
 
-    guide = (_RFI_GUIDE.replace("{short}", short_name(company)) if outline.get("solicitation_type") == "rfi"
+    guide = (_RFI_GUIDE.replace("{short}", _response_name(company, voice)) if outline.get("solicitation_type") == "rfi"
              else _GUIDE.get(item.get("kind") or "", ""))
     brief = (
         f"BID: {opp.get('title')} ({opp.get('solicitation_number') or 'no number'}), "

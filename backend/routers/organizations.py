@@ -101,6 +101,8 @@ class OrgUpdateRequest(BaseModel):
     task_flow: str | None = None
     # Emails that may download the final files, besides every admin.
     download_allowed: str | list[str] | None = None
+    # How the company writes, in its own words; wins over the learned voice (agent/voice_profile.py).
+    voice_notes: str | None = None
 
 
 def _with_workflow(org: dict) -> dict:
@@ -141,6 +143,10 @@ async def update_organization(body: OrgUpdateRequest, current_user: dict = Depen
         updates["settings.contract_vehicles"] = _clean_list(body.contract_vehicles)
     if body.download_allowed is not None:
         updates["settings.download_allowed"] = _clean_list(body.download_allowed)
+    if body.voice_notes is not None:
+        if len(body.voice_notes) > 4000:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Keep the notes under 4,000 characters.")
+        updates["settings.voice_notes"] = body.voice_notes.strip()
     if body.sam_feed is not None:
         if body.sam_feed.enabled is not None:
             updates["settings.sam_feed.enabled"] = body.sam_feed.enabled
@@ -183,6 +189,39 @@ async def update_organization(body: OrgUpdateRequest, current_user: dict = Depen
         from tasks.action_plan_tasks import plan_org_actions
         plan_org_actions.delay(str(current_user["organization_id"]))
     return _with_workflow(get_organization_crud().get_by_id(current_user["organization_id"]))
+
+
+def _voice_out(org_id: str) -> dict:
+    from agent.voice_profile import MIN_SAMPLES, stored_voice
+
+    got = stored_voice(org_id)
+    v = got.get("voice") or {}
+    return {"profile": v.get("profile"), "samples": v.get("samples") or [],
+            "built_at": v.get("built_at").isoformat() if v.get("built_at") else None,
+            "notes": got.get("notes") or "", "min_samples": MIN_SAMPLES}
+
+
+@router.get("/me/voice")
+async def get_voice(current_user: dict = Depends(get_current_user)):
+    """How the company writes, as learned from its own documents, plus the admin's notes."""
+    return _voice_out(str(current_user["organization_id"]))
+
+
+@router.post("/me/voice/rebuild")
+def rebuild_voice(current_user: dict = Depends(require_admin)):
+    """Learn the voice again from the company's documents now (admin). Takes ~30 seconds."""
+    from agent.voice_profile import build_voice_profile
+
+    org = str(current_user["organization_id"])
+    try:
+        built = build_voice_profile(org)
+    except Exception:  # noqa: BLE001
+        logger.exception("Voice rebuild failed for %s", org)
+        raise HTTPException(status_code=502, detail="Couldn't learn your voice just now. Try again in a minute.")
+    if not built:
+        raise HTTPException(status_code=400, detail="Add at least two proposals or technical write-ups your "
+                                                    "company wrote to the Library first.")
+    return _voice_out(org)
 
 
 @router.post("/me/uei-lookup")
