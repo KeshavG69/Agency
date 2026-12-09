@@ -157,7 +157,12 @@ class Settings(BaseSettings):
     REQUIREMENTS_READ_CHARS: int = 160000
     # Writing the bid's documents. Set apart from DEFAULT_TEXT_MODEL because this text goes to
     # the government under the company's name.
-    WRITER_MODEL: str = "anthropic/claude-haiku-5.5"
+    # Sonnet 5.5 (2026-12-09, the user's call): better proposal prose than Haiku 5.5, at $2/$10 per
+    # million tokens against $0.10/$0.50. Used by the main writer and what writes with it: its
+    # helpers and paragraph edits.
+    WRITER_MODEL: str = "anthropic/claude-sonnet-5.5"
+    # Learning the company's voice from its proposals (agent/voice_profile.py) stays on Haiku.
+    VOICE_MODEL: str = "anthropic/claude-haiku-5.5"
     # The chat beside each drafted document: answers "why did you…" questions and works out
     # whether a message is a question or a change. Cheap by default; it reads the last draft,
     # not the whole solicitation.
