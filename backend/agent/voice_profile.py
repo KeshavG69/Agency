@@ -160,7 +160,7 @@ def build_voice_profile(organization_id: str, save: bool = True) -> dict | None:
                          for i, (r, t) in enumerate(texts))
     profile = run_structured(
         lambda: Agent(name="VoiceProfiler",
-                      model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=16000,
+                      model=get_chat_llm_agno(model=settings.VOICE_MODEL, max_tokens=16000,
                                               reasoning_effort="low", timeout=300),
                       instructions=_instructions()),
         f"SAMPLES ({len(texts)} documents the company wrote):\n\n{blocks}\n\nReturn the JSON.",

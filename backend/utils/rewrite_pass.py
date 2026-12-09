@@ -1,6 +1,6 @@
 """Reword the proposal writer's prose with an open-weight model before it is rendered.
 
-Why: the writer (WRITER_MODEL, Claude Haiku) watermarks its text. That mark isn't in the
+Why: the writer (WRITER_MODEL, a Claude model) watermarks its text. That mark isn't in the
 characters (utils/scrub.py handles those) but in which words were picked, so the only way to clear it
 is to have a model that adds no mark pick the words again. A watermark is added by whoever runs the
 model, so the rewording runs on Gemma 4 with the hosts pinned (settings.REWRITE_*), or on the lab box.
