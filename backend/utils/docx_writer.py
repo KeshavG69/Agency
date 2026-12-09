@@ -97,8 +97,18 @@ def front_matter(page_limit: str | None, counting: str | None) -> tuple[bool, bo
 
 
 # ---- low-level helpers -----------------------------------------------------------------
+_MD_BOLD = re.compile(r"\*\*([^*\n]+?)\*\*")
+
+
 def _runs(paragraph, text: str, bold: bool = False, size: int | None = None, color=None) -> None:
-    """Add text, highlighting every [NEEDS: …] and [CHECK: …] so none is missed on a read-through."""
+    """Add text, highlighting every [NEEDS: …] and [CHECK: …] so none is missed on a read-through.
+    A model's **bold** markdown is printed bold, never as literal asterisks."""
+    if "**" in (text or ""):
+        parts = _MD_BOLD.split(text)
+        for i, part in enumerate(parts):  # odd indexes are the text between ** **
+            if part:
+                _runs(paragraph, part, bold=bold or i % 2 == 1, size=size, color=color)
+        return
     for piece in _GAP.split(text or ""):
         if not piece:
             continue

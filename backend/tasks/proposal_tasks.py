@@ -178,6 +178,7 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
             gaps += off
             say("step", "Checked it sounds like your company" + (f": {len(off)} paragraph(s) to look at" if off else ": it does"))
         beat()
+        gaps += _identity_check(document_text(doc), card)
         unverified = unverified_numbers(doc, organization_id, f"{source}\n{notes}")
         if unverified:
             gaps.append("Check these figures and numbers, which aren't in your documents: " + ", ".join(unverified))
@@ -309,6 +310,38 @@ ANSWERING = "answering"
 EDITING = "editing"
 
 
+_STREET = re.compile(r"\b\d{2,6}\s+(?:[A-Z0-9][\w.]*\s+){0,4}(?:Route|Rt\.?|Road|Rd\.?|Street|St\.?|Avenue|"
+                     r"Ave\.?|Boulevard|Blvd\.?|Drive|Dr\.?|Highway|Hwy\.?|Lane|Ln\.?|Parkway|Pkwy\.?|Way)\b[^.;\n]{0,40}")
+_UEI = re.compile(r"\b[A-HJ-NP-Z0-9]{12}\b")
+_CAGE = re.compile(r"\bCAGE(?: code)?[:\s]+([A-Z0-9]{5})\b", re.I)
+
+
+def _identity_check(text: str, card: dict) -> list[str]:
+    """The company's own address, UEI and CAGE as the writer typed them, against the company record
+    (SAM.gov). Old proposals in the library carry old addresses: a draft on 2026-12-09 printed an
+    office Nexagen left years ago. A mismatch is a line for the reviewer; nothing is rewritten."""
+    out: list[str] = []
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower())  # noqa: E731
+    known = norm(" ".join(card.get("address_lines") or []))
+    if known:
+        for m in _STREET.finditer(text or ""):
+            number = re.match(r"\d+", m.group(0)).group(0)
+            if number not in known:
+                out.append(f'Address "{m.group(0).strip()}" isn\'t your registered address '
+                           f'({", ".join(card.get("address_lines") or [])}). It may come from an old proposal.')
+    uei = (card.get("uei") or "").upper()
+    if uei:
+        for m in set(_UEI.findall(text or "")):
+            if m != uei and re.search(r"\d", m) and re.search(r"[A-Z]", m) and f"UEI {m}" in text.replace(":", ""):
+                out.append(f"UEI {m} isn't your registered UEI ({uei}).")
+    cage = (card.get("cage") or "").upper()
+    if cage:
+        for m in set(_CAGE.findall(text or "")):
+            if m.upper() != cage:
+                out.append(f"CAGE code {m} isn't your registered CAGE code ({cage}).")
+    return out[:5]
+
+
 def _voice_for(organization_id: str, item: dict) -> tuple[str, int]:
     """The voice section for the writer, and how many documents it was learned from. ("", 0) when
     the company has none yet; never raises, so a write never waits on it failing."""
@@ -437,6 +470,7 @@ def edit_paragraph_task(self, opportunity_id: str, organization_id: str, item_id
                     + (f": {len(gaps)} to look at" if gaps else ": all backed"))
         beat()
         gaps += rewrite_document(mini, voice)
+        gaps += _identity_check(mini.sections[0].paragraphs[0] if mini.sections[0].paragraphs else "", card)
         unverified = unverified_numbers(mini, organization_id, f"{source}\n{notes}")
         if unverified:
             gaps.append("Check these figures and numbers, which aren't in your documents: " + ", ".join(unverified))

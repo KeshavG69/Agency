@@ -161,6 +161,8 @@ class Settings(BaseSettings):
     # million tokens against $0.10/$0.50. Used by the main writer and what writes with it: its
     # helpers and paragraph edits.
     WRITER_MODEL: str = "anthropic/claude-sonnet-5.5"
+    # How hard the writer thinks; "low" made Sonnet 5.5 skip most of its searches.
+    WRITER_EFFORT: str = "medium"
     # Learning the company's voice from its proposals (agent/voice_profile.py) stays on Haiku.
     VOICE_MODEL: str = "anthropic/claude-haiku-5.5"
     # The chat beside each drafted document: answers "why did you…" questions and works out

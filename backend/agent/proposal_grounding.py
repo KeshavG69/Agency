@@ -44,7 +44,15 @@ _SELF_NOTE = re.compile(
     r"|\bthis (?:volume|document|section|proposal|response) (?:describes|addresses|outlines|presents|provides)\b"
     r"|\bour (?:company )?(?:library|records|files)\b|\b(?:library|records) (?:does|do|did) not\b"
     r"|\bnot (?:yet )?(?:in|recorded in|documented in) (?:the|our) (?:library|records|files)\b"
-    r"|\b(?:does|do|will) not (?:yet )?claim\b|\b(?:available|exists?) (?:for \w+ )?to cite\b",
+    r"|\b(?:does|do|will) not (?:yet )?claim\b|\b(?:available|exists?) (?:for \w+ )?to cite\b"
+    # Notes to the reviewer that a model writes into the text (seen 2026-12-09 on Sonnet 5.5):
+    # "Task 8 evidence is not yet supplied", "values are filled from the library records".
+    r"|\b(?:is|are) not yet (?:supplied|provided|available|confirmed|included)\b"
+    r"|\b(?:is|are) (?:still )?(?:unconfirmed|unverified|to be confirmed)\b"
+    r"|\bfilled (?:in )?(?:from|by) (?:the |our )?(?:library|records|code)\b"
+    r"|\b(?:evidence|proof|support) (?:is|are) (?:still )?(?:missing|needed|pending)\b"
+    # "We mark capability areas lacking a contract as [NEEDS] …": about the markers, not the work.
+    r"|\b(?:mark|marked|marks|flag|flagged|flags|shown|listed) (?:\w+ ){0,8}as \[?(?:NEEDS|CHECK)\b(?!:)",
     re.I)
 
 _FILLER = re.compile(
