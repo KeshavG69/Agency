@@ -52,3 +52,12 @@ def test_a_number_of_our_own_without_a_source_is_still_flagged(g):
 def test_a_citation_that_does_not_back_its_sentence_is_flagged(g):
     out = g.prose("Nexagen holds CMMI Level 5. [[notes|Nexagen runs service desks on ITIL v4 practices]]")
     assert "[CHECK:" in out or g.gaps
+
+
+def test_notes_to_the_reviewer_left_in_the_text_are_flagged(g):
+    for note in ("Task 8 and JWICS evidence is not yet supplied.",
+                 "Contract values and contacts are filled from the library records."):
+        g.gaps.clear()
+        assert g.prose(note).startswith("[CHECK:") and g.gaps
+    g.gaps.clear()
+    assert not g.prose("Nexagen will deliver monthly status reports to the COR.").startswith("[CHECK:")

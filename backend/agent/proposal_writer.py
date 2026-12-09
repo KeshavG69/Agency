@@ -130,12 +130,29 @@ _GUIDE = {
 
 
 _RFI_GUIDE = ("This is an RFI: the government wants information, not a proposal. Answer each of its "
-              "questions in order, under its own number: one section per question, its `heading` the "
+              "questions in order, under its own number: one section per question (every sub-question too, "
+              "e.g. 6.5.1, 6.5.2 each its own section), its `heading` the "
               "question as the RFI words it with the RFI's number (\"1. What multiple award vehicles "
               "do you have?\"), and its first paragraph starting \"{short} Response: \" (the company's "
               "house style). Spend the effort on past performance: use "
               "find_past_performance_tool, lead with the contracts closest to this work, and put "
               "them in `references`. Be brief. Give no prices unless a question asks for them.")
+
+
+def _lift_preamble(doc: "WrittenDocument") -> None:
+    """An RFI response opens with the first question. Untitled lines the writer puts before it are
+    notes about the response ("Nexagen would bid as prime", "figures are unconfirmed"), written
+    for the reviewer, not the evaluator: they move to `choices`, where the reviewer reads them,
+    and out of the document. Seen on Sonnet 5.5 in four runs out of four (2026-12-10)."""
+    if len(doc.sections) < 2 or not any(s.heading for s in doc.sections[1:]):
+        return
+    first = doc.sections[0]
+    if first.heading.strip() or first.table or first.references or first.people:
+        return
+    lines = [x for x in (*first.paragraphs, *first.bullets) if x.strip()]
+    if lines:
+        doc.choices = [*doc.choices, "Opening notes moved out of the document: " + " ".join(lines)[:600]]
+    doc.sections = doc.sections[1:]
 
 
 def _response_name(company: str, voice: str = "") -> str:
@@ -156,7 +173,9 @@ def _page_budget(page_limit: str | None) -> tuple[int | None, int]:
     pages = page_total(page_limit)
     if pages is None:
         return None, _DEFAULT_WORDS
-    return pages, max(150, int(pages * _WORDS_PER_PAGE * 0.85))
+    # 0.7: tables, headings and the response table take room words don't show. At 0.85 Sonnet
+    # 5.5 filled the budget and a 7-page RFI came out at 8 pages (2026-12-10).
+    return pages, max(150, int(pages * _WORDS_PER_PAGE * 0.7))
 
 
 def _instructions(company: str, profile: str) -> str:
@@ -169,8 +188,16 @@ COMPANY PROFILE:
 {profile}
 
 EVERY FACT ABOUT THE COMPANY MUST COME FROM ITS LIBRARY, AND CODE CHECKS IT:
-- Search first: find_past_performance_tool for contracts, find_resumes_tool for people,
-  search_library_tool for approach text. Each result carries the `id` of its file.
+- Research before you write, and research each part. Work through the document question by
+  question (or section by section): for EACH one, before writing it, run at least one library
+  search aimed at exactly that question, and one search_web about how this agency or program
+  handles it today. Then write that part from what you found. Run its own specific searches (find_past_performance_tool for contracts, find_resumes_tool for people,
+  search_library_tool for approach text, certifications, vehicles and company details such as
+  the UEI, CAGE, address, GSA schedule and certifications). A handful of broad searches for a
+  whole document is not enough: a sentence about the company written without a search ends up
+  flagged. Use search_web for the agency's program, the current standards and practice the
+  question touches, so the answer is current and specific to this customer. Each library result
+  carries the `id` of its file.
 - Past contracts go in `references` and people in `people`. Give only the contract number or the
   person's name exactly as the tool returned it: their numbers, customers, values, dates, contacts,
   clearances, certifications and education are filled in from the library by code. Never type them.
@@ -183,6 +210,9 @@ EVERY FACT ABOUT THE COMPANY MUST COME FROM ITS LIBRARY, AND CODE CHECKS IT:
   proof, never part of the wording. Sentences stating a company fact without one are flagged.
 - Never type a contract number, phone number, email or dollar figure into a paragraph or table of
   your own: those belong in `references` and `people`, where code fills them in.
+- Never type the company's own address, UEI, CAGE code or points of contact: the cover's
+  "Submitted by" block prints them from the company's registration. Old proposals in the library
+  carry old addresses and old contacts. Refer to that block instead ("see Submitted by").
 - Never invent a contract, customer, person, clearance, certification, figure or date. A company
   fact you don't have is [NEEDS: what is missing] in the text plus a line in `gaps`.
 
@@ -201,6 +231,12 @@ HOW IT SHOULD READ — like a seasoned proposal manager wrote it, not a chatbot:
 - Use tables where an evaluator compares things (tasks, roles, schedule, staffing).
 - Never use: robust, seamless, leverage, cutting-edge, state-of-the-art, best-in-class,
   world-class, holistic, synergy, unparalleled, "comprehensive solution", "we are excited".
+- Every sentence in the document is for the GOVERNMENT EVALUATOR. Notes for the person reviewing
+  the draft (what is missing, what you couldn't find, what code fills in, what still needs
+  evidence) never go in the text: they go in `gaps`, `questions`, `assumptions` or `choices`, and
+  a missing fact in the text is only a [NEEDS: …] marker. Don't open the document with a note on
+  what it covers or lacks; open with the first answer. No fragments: every line is a full sentence
+  that belongs where it stands.
 - Write only the proposal. Never describe the document ("this volume describes…"), never mention
   the library, "our records" or "our files", a resume or a source ("per the resume"), formatting or
   word counts, and never offer contacts or details "on request": give them, or mark them [NEEDS: …].
@@ -323,10 +359,12 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
             # it: at 24k a big RFI spent ~24k thinking and returned an empty or cut-off document
             # (2026-12-01). The timeout turns a hung call into a retry: left waiting, the line
             # would sit on "Writing…" with its Rewrite button disabled.
+            # Effort "medium": at "low", Sonnet 5.5 consolidated its tool calls into 2-4 searches
+            # for a whole RFI and wrote the rest from the solicitation (2026-12-10).
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=128000,
-                                    reasoning_effort="low", timeout=600),
+                                    reasoning_effort=settings.WRITER_EFFORT, timeout=600),
             tools=[*library_tools(organization_id, employee_email, on_call=on_search),
-                   web_search_tool(lambda q: on_search and on_search("web", q, None), limit=6),
+                   web_search_tool(lambda q: on_search and on_search("web", q, None), limit=15),
                    # Sub-agents the writer starts when IT decides to (agent/writer_helpers.py).
                    helper_tool(organization_id, employee_email, company, profile,
                                f"{context}\n\n{voice}" if voice else context, on_search)],
@@ -370,6 +408,8 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
     else:
         message = f"{brief}{told}\n\nReturn the JSON."
     doc = run_structured(build, message, WrittenDocument, label=f"Writer {str(item.get('title'))[:40]}")
+    if outline.get("solicitation_type") == "rfi":
+        _lift_preamble(doc)
     if session_id:
         _trim_session(session_id)
     return doc
