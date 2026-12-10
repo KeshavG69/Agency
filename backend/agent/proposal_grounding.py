@@ -402,8 +402,19 @@ class _Grounder:
                   for x in (o.get("title"), o.get("contract_number"))]
         part = self._part(row["item_id"], [c.get("title"), c.get("contract_number")], others)
         for x in [ref.scope, *(w.work for w in ref.work), *ref.results]:
-            other = self._about_contract(x.source_id, c) if x.source_id not in mine else None
-            if other:
+            # Every stretch of the cited file about this contract, its own file included: a past
+            # performance book names each contract in a summary first, so the single slice from
+            # the first mention stopped at the next contract and missed the write-up itself (true
+            # sentences flagged on TeraSense's Volume III, 2026-12-10). Another contract's
+            # stretches are still left out, so its facts can't lend.
+            other = self._about_contract(x.source_id, c)
+            if x.source_id in mine:
+                if (other and x.text.strip() and not x.text.lstrip().startswith(("[NEEDS:", "[CHECK:"))
+                        and self.proven(x.text, x.source_id, x.quote, mine, other)):
+                    x.text = self.style(x.text)
+                else:
+                    self.cited(x, mine, where, part)
+            elif other:
                 # A proposal or RFI response that writes this contract up is proof too, read only
                 # in its part about this contract (so another contract's facts can't lend).
                 self.cited(x, {x.source_id}, self._name(x.source_id), other)

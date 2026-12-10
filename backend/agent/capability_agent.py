@@ -3,11 +3,16 @@
 Two passes:
   1. Extract: read the solicitation, list the areas of work and their requirements (each with the
      exact words it came from), and the government contacts it names.
-  2. Score: for each requirement, CODE searches the library (contracts, people, passages); one
-     model call per area picks the evidence and proposes a score from 1 to 5.
+  2. Research and score: one agent per area researches the library like a capture manager
+     (searches with several phrasings, reads the closest past proposals and write-ups whole;
+     past PROPOSALS count as the company's own statement of what it can do), picks the evidence
+     and proposes a score from 1 to 5. Until 2026-12-10 code ran one search per requirement and
+     showed the model the top three passages: it missed most of what the library held (Parth:
+     TeraSense's HAZMAT proposal never reached the HAZMAT requirement), 27 of 30 came out gaps.
 
 Then code decides. Every requirement quote is checked against the solicitation, every piece of
-evidence against its own library file (a contract against its own part of the file), and the
+evidence against the library file it names (quote verbatim, nothing in the claim the file
+doesn't say), and the
 score is capped by what the proven evidence allows — RUBRIC in models/capability.py. A model can
 lower a score but never lift one past its proof, so a 5 always has a recent contract behind it.
 """
@@ -60,10 +65,23 @@ qualifications, clearances, certifications such as CMMI, ISO or FedRAMP, require
 experience). One requirement per line, in plain words. At most {_MAX_REQUIREMENTS} in total: merge
 small related tasks rather than dropping them.
 
-Do NOT list submission instructions (page limits, volumes, forms, due dates): those are handled
-elsewhere. Do NOT list contract terms the company can't be stronger or weaker at: period of
-performance, option periods, contract type, place of performance, clauses, invoicing or other
-administrative rules.
+Write each requirement as something the company must be able to DO or HAVE.
+
+For a contract that buys people (labor categories, positions, FTEs): one area per position
+(positions doing the same job together, e.g. "Logistician II/III (MRR)"), named as the
+solicitation names it. In each: one requirement for the WORK the position does, in the
+solicitation's terms ("HAZMAT documentation: safety data sheets, manifests, tracking"), then one
+requirement per named qualification it must bring (a specific system, certification, clearance
+or years of experience). Then one or two areas for the contract as a whole (staffing and
+transition, program management and reporting, security and onboarding).
+
+Do NOT list submission instructions (page limits, volumes, forms, due dates, when resumes are
+handed in): those are handled elsewhere. Do NOT list contract terms the company can't be
+stronger or weaker at: period of performance, option periods, contract type, place of
+performance (on-site, telework), hours of operation, clauses, invoicing or other administrative
+rules. Do NOT list what is NOT required ("no clearance is required"), how the government will
+evaluate, or anything conditional on a choice the company hasn't made ("if you use a major
+subcontractor…").
 
 contacts — every government person the files name for this solicitation: contracting officer,
 contract specialist, COR, with email and phone exactly as written. Never invent one.
@@ -79,7 +97,7 @@ def extract(title: str, source_text: str) -> Extraction:
     def build() -> Agent:
         return Agent(
             name="CapabilityExtract",
-            model=get_chat_llm_agno(model=settings.REQUIREMENTS_MODEL, max_tokens=16000,
+            model=get_chat_llm_agno(model=settings.CAPABILITY_MODEL, max_tokens=16000,
                                     reasoning_effort="low"),
             instructions=_extract_instructions(),
         )
@@ -88,7 +106,7 @@ def extract(title: str, source_text: str) -> Extraction:
     return run_structured(build, message, Extraction, label=f"Capability extract {title[:40]}")
 
 
-# ---- candidates: what the library holds for each requirement -------------------------------
+# ---- pass 2: research, then score ---------------------------------------------------------
 def _year(s: str | None) -> int | None:
     m = re.findall(r"(?:19|20)\d{2}", s or "")
     return int(m[-1]) if m else None
@@ -101,129 +119,109 @@ def _recent(contract: dict, category: str | None) -> bool:
     return bool(end and end >= date.today().year - _RECENT_YEARS)
 
 
-class _Candidates:
-    """The library results for one area, each under a short id (C1, P1, D1) so the model never
-    types a file id, and with only the text it may quote: verbatim lines from the file."""
+def _library(organization_id: str, employee_email: str | None) -> dict[str, dict]:
+    """The files that can prove what the company did: everything analysed except solicitations
+    and the documents Collecct itself drafted."""
+    from client.library_store import get_library_store
+    from utils.library_tools import generated_item_ids
 
-    def __init__(self, organization_id: str, employee_email: str | None):
-        self.org = organization_id
-        self.email = employee_email
-        self.by_id: dict[str, dict] = {}
-        self._keys: dict[tuple, str] = {}
-
-    def _add(self, kind: str, key: tuple, entry: dict) -> str:
-        if key in self._keys:
-            return self._keys[key]
-        prefix = {"contract": "C", "person": "P", "document": "D"}[kind]
-        cid = f"{prefix}{sum(1 for k in self._keys if k[0] == kind) + 1}"
-        self._keys[key] = cid
-        self.by_id[cid] = {"id": cid, "kind": kind, **entry}
-        return cid
-
-    def find(self, requirement: str) -> list[str]:
-        from client.library_graph import search_passages
-        from utils.library_tools import find_past_performance, find_resumes, generated_item_ids
-
-        ids = []
-        for c in find_past_performance(requirement, self.org, self.email, limit=3):
-            src = c.get("source") or {}
-            quotable = [v for v in (c.get("evidence") or {}).values() if v]
-            if not quotable:
-                continue
-            ids.append(self._add("contract", ("contract", src.get("id"), c.get("contract_number") or c.get("title")), {
-                "name": " — ".join(x for x in (c.get("contract_number"), c.get("title")) if x),
-                "item_id": src.get("id"), "file": src.get("file"), "web_url": src.get("web_url"),
-                "contract_number": c.get("contract_number"), "title": c.get("title"),
-                "customer": c.get("customer") or c.get("agency"),
-                "recent": _recent(c, src.get("category")), "quotable": quotable,
-            }))
-        for p in find_resumes(requirement, self.org, self.email, limit=2):
-            src = p.get("source") or {}
-            quotable = [v for v in (p.get("evidence") or {}).values() if v]
-            if not quotable:
-                continue
-            ids.append(self._add("person", ("person", src.get("id"), p.get("name")), {
-                "name": p.get("name"), "role": p.get("current_role"), "item_id": src.get("id"),
-                "file": src.get("file"), "web_url": src.get("web_url"), "quotable": quotable,
-            }))
-        for d in search_passages(requirement, self.org, self.email, k=3):
-            text = (d.get("text") or "").strip()
-            if (not text or _DRAFT.search(text) or d.get("category") == "solicitation"
-                    or d.get("id") in generated_item_ids()):
-                continue
-            ids.append(self._add("document", ("document", d.get("id"), text[:80]), {
-                "name": d.get("name"), "item_id": d.get("id"), "file": d.get("name"),
-                "web_url": d.get("web_url"), "category": d.get("category"),
-                "quotable": [text[:900]],
-            }))
-        return ids
-
-    def for_prompt(self) -> str:
-        shown = []
-        for c in self.by_id.values():
-            row = {"id": c["id"], "kind": c["kind"], "name": c.get("name"), "file": c.get("file"),
-                   "quotable_text": c["quotable"]}
-            if c["kind"] == "contract":
-                row.update(customer=c.get("customer"), recent=c.get("recent"))
-            if c["kind"] == "person":
-                row["role"] = c.get("role")
-            shown.append(row)
-        return json.dumps(shown, default=str)
+    gen = generated_item_ids()
+    return {r["item_id"]: r for r in get_library_store().analysed(organization_id, email=employee_email)
+            if r.get("item_id") not in gen and r.get("category") not in ("solicitation", "pricing")}
 
 
-# ---- pass 2 -------------------------------------------------------------------------------
 def _score_instructions(company: str) -> str:
     schema = json.dumps(AreaScores.model_json_schema(), separators=(",", ":"))
     rubric = "\n".join(f"  {k}: {v}" for k, v in sorted(RUBRIC.items(), reverse=True))
     return f"""\
-You rate {company} against the requirements of a government solicitation, using ONLY the library
-results given. Be strict: an evaluator will check every claim.
+You are {company}'s capture manager. Rate how well {company} can do each requirement of one area
+of a government solicitation, from what its OWN library shows. Research first, then score.
 
-For each requirement (by its `index`):
-- evidence: the results that show we can do it. For each, `source_id` is the result's `id`,
-  `quote` is 5-30 words copied EXACTLY from that result's `quotable_text` (nowhere else), `claim`
-  restates ONLY what the quote says, in the quote's own words (no judgment, no "relevant to…",
-  nothing about this solicitation: that goes in `rationale`), and `match` is "same" only if it is
-  this exact work, otherwise "related". Use no result that doesn't fit. No evidence is a valid answer.
-- score, by this rubric:
+RESEARCH — this is the job. The library is the company's memory: past proposals, past
+performance write-ups, CPARS, capability statements, resumes. Before scoring:
+- Read whole (`read_library_file`) every file whose name or summary suggests it covers this
+  area's work. Past PROPOSALS count: a proposal in which the company describes doing this work
+  (e.g. a HAZMAT proposal describing how its staff keep hazardous-material records on site) is
+  the company's own statement of capability, and a proposal or write-up that names the contract
+  where it did the work is evidence of that contract.
+- Search (`search_library`, `find_past_performance`, `find_resumes`) with several phrasings per
+  requirement: the government's words, the everyday name of the work, the systems and roles.
+- Think about the work, not the words: "Logistician III supporting depot maintenance supply"
+  is logistics and supply-chain support; "budget documentation" is financial management.
+
+SCORE each requirement (by its `index`):
+- evidence: the best 1-3 proofs. `source_id` = the library FILE id the quote is in. `quote` =
+  5-40 words copied EXACTLY from that file (code checks it, character for character, ignoring
+  spacing). `claim` = what the quote shows, in its own words; no number, name or term that is
+  not in that file. `kind` = "contract" when the quote shows work done on a specific contract
+  (put its number in `contract_number` if the file gives one), "person" for a resume, else
+  "document". `match` = "same" when it is the same KIND of work, even for another customer,
+  agency or domain (keeping hazardous-material records for the Army is the same work as for the
+  Coast Guard; supply and property-book logistics for a division is the same work as supply
+  logistics for a product line); "related" only for adjacent work (environmental consulting for
+  HAZMAT documentation). A specific system, certification or years of experience the
+  requirement names is matched only by that system, certification or experience.
+- score, by this rubric (code caps it at what the proven evidence allows):
 {rubric}
-- rationale: why, in one or two plain sentences.
-- gap and action, when the score is 1 or 2: what is missing, and how to close it (a teaming
-  partner, a hire, a resume to add, a question for the contracting officer).
-
-Code checks every quote and caps the score at what the proven evidence supports.
+- rationale: one or two plain sentences: what the company has done and how close it is.
+- gap and action, when the score is 1 or 2: what is missing and how to close it (a hire, a
+  resume to add, a teaming partner, a question for the contracting officer).
 
 Reply with ONLY a JSON object matching this schema (no prose, no code fences):
 {schema}"""
 
 
-def _score_area(area, reqs: list[CapRequirement], cands: _Candidates, wanted: list[list[str]],
-                company: str) -> AreaScores:
+def _research_tools(organization_id: str, employee_email: str | None, files: dict[str, dict],
+                    on_call=None) -> list:
+    from client.library_store import get_library_store
+    from utils.library_tools import library_tools
+
+    store = get_library_store()
+
+    def read_library_file(file_id: str) -> str:
+        """The full text of one library file (up to about 60,000 characters)."""
+        if file_id not in files:
+            return "Not a file you can use. Pick an id from the LIBRARY list."
+        if on_call:
+            on_call("read", files[file_id].get("name") or file_id, None)
+        text = store.source_text(organization_id, file_id) or ""
+        return text[:60000] + ("\n…[cut]" if len(text) > 60000 else "")
+
+    return [*library_tools(organization_id, employee_email, on_call=on_call), read_library_file]
+
+
+def _score_area(area: str, reqs: list[CapRequirement], files: dict[str, dict], company: str,
+                organization_id: str, employee_email: str | None, on_call=None) -> AreaScores:
     def build() -> Agent:
         return Agent(
-            name="CapabilityScore",
-            model=get_chat_llm_agno(model=settings.REQUIREMENTS_MODEL, max_tokens=12000,
-                                    reasoning_effort="low"),
+            name="CapabilityResearch",
+            model=get_chat_llm_agno(model=settings.CAPABILITY_MODEL, max_tokens=24000,
+                                    reasoning_effort=settings.CAPABILITY_EFFORT),
             instructions=_score_instructions(company),
+            tools=_research_tools(organization_id, employee_email, files, on_call),
+            tool_call_limit=30,
         )
 
-    lines = [f"{i}. {r.text}" + (f" (results: {', '.join(w)})" if w else " (no library results)")
-             for i, (r, w) in enumerate(zip(reqs, wanted), 1)]
+    library = json.dumps([{"id": i, "name": r.get("name"), "category": r.get("category"),
+                           "summary": (r.get("summary") or "")[:300]} for i, r in files.items()])
+    lines = [f"{i}. {r.text}" + (f" ({r.source_ref})" if r.source_ref else "")
+             for i, r in enumerate(reqs, 1)]
     message = (f"AREA: {area}\n\nREQUIREMENTS:\n" + "\n".join(lines) +
-               f"\n\nLIBRARY RESULTS:\n{cands.for_prompt()}\n\nReturn the JSON.")
-    return run_structured(build, message, AreaScores, label=f"Capability score {area[:30]}")
+               f"\n\nLIBRARY (every file you may use):\n{library}\n\n"
+               "Research, then return the JSON.")
+    return run_structured(build, message, AreaScores, label=f"Capability research {area[:30]}",
+                          max_attempts=2)
 
 
 # ---- proof --------------------------------------------------------------------------------
-def ceiling(evidence: list[Evidence], cands: _Candidates) -> int:
+def ceiling(evidence: list[Evidence]) -> int:
     """The highest score the PROVEN evidence allows (RUBRIC)."""
     top = 1
     for e in evidence:
         if not e.verified:
             continue
-        c = cands.by_id.get(e.source_id) or {}
         if e.kind == "contract":
-            top = max(top, (5 if c.get("recent") else 4) if e.match == "same" else 3)
+            top = max(top, (5 if e.recent else 4) if e.match == "same" else 3)
         elif e.kind == "document":
             top = max(top, 3 if e.match == "same" else 2)
         else:  # a person shows we have the skill, not that the company did the work
@@ -231,26 +229,31 @@ def ceiling(evidence: list[Evidence], cands: _Candidates) -> int:
     return top
 
 
-def _prove(e: Evidence, cands: _Candidates, g: _Grounder) -> None:
-    c = cands.by_id.get(e.source_id)
-    if not c or not c.get("item_id"):
+def _prove(e: Evidence, files: dict[str, dict], g: _Grounder) -> None:
+    """The quote is in the file it names, and the claim adds nothing the file doesn't say. A
+    contract must be named in that file; its recency comes from the library's record of it."""
+    row = files.get(e.source_id)
+    if not row:
         e.verified = False
         return
-    e.kind = c["kind"]  # what the result IS, not what the model called it
-    e.name, e.file, e.web_url = c.get("name") or e.name, c.get("file"), c.get("web_url")
-    item_id = c["item_id"]
-    part = None
-    row = g.rows.get(item_id) or {}
-    if e.kind == "contract":
-        mine = _norm(c.get("contract_number")) or _norm(c.get("title"))
-        others = [x for o in row.get("contracts") or []
-                  if (_norm(o.get("contract_number")) or _norm(o.get("title"))) != mine
-                  for x in (o.get("title"), o.get("contract_number"))]
-        part = g._part(item_id, [c.get("title"), c.get("contract_number")], others)
-    elif e.kind == "person":
-        others = [o.get("name") for o in row.get("people") or [] if _norm(o.get("name")) != _norm(c.get("name"))]
-        part = g._part(item_id, [c.get("name")], others)
-    e.verified = g.proven(e.claim, item_id, e.quote, {item_id}, part)
+    e.name = e.name or row.get("name") or ""
+    e.file, e.web_url = row.get("name"), row.get("web_url")
+    if row.get("category") == "resume":
+        e.kind = "person"
+    e.verified = g.proven(e.claim, e.source_id, e.quote, {e.source_id})
+    if not e.verified or e.kind != "contract":
+        return
+    words = g._load(e.source_id)[0]
+    number = _norm(e.contract_number)
+    if number and number not in _norm(words):
+        e.contract_number = None  # a number the file doesn't hold: keep the proof, drop the number
+    known = [c for c in row.get("contracts") or []
+             if number and _norm(c.get("contract_number")) == number]
+    e.recent = bool(known) and _recent(known[0], row.get("category"))
+    if not known and not number:
+        # Work the file describes without naming the contract: still the company's work, but
+        # no record of when, so it can't count as recent.
+        e.recent = False
 
 
 # ---- the whole thing ----------------------------------------------------------------------
@@ -281,12 +284,12 @@ def build_matrix(organization_id: str, opp: dict, source_text: str, company: str
         contacts.append(c.model_dump())
 
     g = _Grounder(organization_id, employee_email, source_text, company)
+    files = _library(organization_id, employee_email)
 
     def one(area: CapArea) -> None:
-        cands = _Candidates(organization_id, employee_email)
-        wanted = [cands.find(r.text) for r in area.requirements]
         try:
-            scored = _score_area(area.name, area.requirements, cands, wanted, company)
+            scored = _score_area(area.name, area.requirements, files, company,
+                                 organization_id, employee_email)
         except Exception as exc:  # noqa: BLE001 — one area failing leaves the rest
             logger.warning("Capability: scoring %s failed: %s", area.name, exc)
             for r in area.requirements:
@@ -301,10 +304,10 @@ def build_matrix(organization_id: str, opp: dict, source_text: str, company: str
                 r.gap = "Not scored. Rebuild to try again."
                 continue
             for e in s.evidence:
-                _prove(e, cands, g)
+                _prove(e, files, g)
             r.evidence = s.evidence
             r.model_score = s.score
-            r.score = max(1, min(s.score, ceiling(s.evidence, cands)))
+            r.score = max(1, min(s.score, ceiling(s.evidence)))
             r.rationale = s.rationale
             if r.score <= 2:
                 r.gap = s.gap or "No proof in your library for this."
@@ -316,13 +319,8 @@ def build_matrix(organization_id: str, opp: dict, source_text: str, company: str
         list(pool.map(one, areas))
 
     reqs = [r for a in areas for r in a.requirements]
-    from client.library_store import get_library_store
-    from utils.library_tools import generated_item_ids
-
-    library = [r for r in get_library_store().analysed(organization_id, email=employee_email)
-               if r.get("item_id") not in generated_item_ids() and r.get("category") != "solicitation"]
     stats = {
-        "library_files": len(library),
+        "library_files": len(files),
         "requirements": len(reqs),
         "gaps": sum(1 for r in reqs if r.score <= 2),
         "strong": sum(1 for r in reqs if r.score >= 4),

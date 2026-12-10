@@ -163,6 +163,13 @@ class Settings(BaseSettings):
     WRITER_MODEL: str = "anthropic/claude-sonnet-5.5"
     # How hard the writer thinks; "low" made Sonnet 5.5 skip most of its searches.
     WRITER_EFFORT: str = "medium"
+    # Rating the company against a solicitation (agent/capability_agent.py): an agent per area
+    # researches the library (searches, reads whole proposals) and picks the proof. DeepSeek
+    # V4.1 Flash, the user's call (2026-12-10; $0.045/$0.25 per million tokens, 1M context,
+    # tools). The old false gaps came from showing the model only three passages per
+    # requirement, not from the model.
+    CAPABILITY_MODEL: str = "deepseek/deepseek-v4.1-flash-1017"
+    CAPABILITY_EFFORT: str = "medium"  # "low" made Sonnet skip its searches in the writer
     # Learning the company's voice from its proposals (agent/voice_profile.py) stays on Haiku.
     VOICE_MODEL: str = "anthropic/claude-haiku-5.5"
     # The chat beside each drafted document: answers "why did you…" questions and works out

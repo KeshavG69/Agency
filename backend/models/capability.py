@@ -50,12 +50,14 @@ class Extraction(BaseModel):
 # ---- pass 2: how strong we are ----------------------------------------------------------
 class Evidence(BaseModel):
     kind: Literal["contract", "person", "document"]
-    source_id: str = Field(description="The `id` of the candidate it came from")
+    source_id: str = Field(description="The library FILE id the quote is in")
+    contract_number: Optional[str] = Field(None, description="For a contract: its number, as the file writes it")
     name: str = Field("", description="Contract number or title, person's name, or file name")
-    quote: str = Field(description="5-30 words copied EXACTLY from the candidate's quotable text")
+    quote: str = Field(description="5-40 words copied EXACTLY from that file")
     claim: str = Field(description="What it shows about this requirement, one short sentence")
     match: Literal["same", "related"] = Field(description="'same' = this exact work; 'related' = similar")
     verified: bool = True  # set by code
+    recent: bool = False  # set by code: a contract active or ended in the last 3 years
     file: Optional[str] = None  # set by code: the file's name
     web_url: Optional[str] = None  # set by code
 
