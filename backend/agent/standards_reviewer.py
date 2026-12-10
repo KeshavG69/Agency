@@ -32,7 +32,7 @@ from datetime import date
 from typing import Callable, Iterator, Literal
 
 from agno.agent import Agent
-from pydantic import BaseModel, Field
+from pydantic import field_validator, BaseModel, Field
 
 from app.settings import settings
 from client.llm_client import get_chat_llm_agno
@@ -51,6 +51,13 @@ MAX_SEARCHES = 6
 
 class Finding(BaseModel):
     block: int = Field(description="The [number] of the block the words are in")
+
+    @field_validator("block", mode="before")
+    @classmethod
+    def _block_number(cls, v):
+        """"[12]" or "12, 13": the first number. A review lost to this on 2026-12-10."""
+        m = re.search(r"\d+", str(v))
+        return int(m.group(0)) if m else -1
     quote: str = Field(description="The exact words in that block that are not industry standard: "
                                    "copied character for character, as short as makes sense")
     verdict: Literal["superseded", "not_standard"] = Field(
@@ -75,6 +82,12 @@ class Finding(BaseModel):
 class StandardsReview(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     checked: int = Field(0, description="How many frameworks/standards/tools/methods you checked")
+
+    @field_validator("checked", mode="before")
+    @classmethod
+    def _count(cls, v):
+        m = re.search(r"\d+", str(v))
+        return int(m.group(0)) if m else 0
 
 
 # ---- every printed string, with a way to change it ----------------------------------------------

@@ -43,7 +43,9 @@ def build_capability_task(self, opportunity_id: str, organization_id: str,
     except Exception as exc:  # noqa: BLE001
         if self.request.retries < self.max_retries:
             raise self.retry(exc=exc)
-        store.mark_failed(organization_id, opportunity_id, f"Couldn't build the matrix: {exc}")
+        logger.exception("Capability build failed for %s", opportunity_id)
+        store.mark_failed(organization_id, opportunity_id,
+                          "Couldn't build the matrix this time. Try Rebuild in a few minutes.")
         return {"opportunity_id": opportunity_id, "status": "failed"}
     if not areas:
         store.mark_failed(organization_id, opportunity_id,

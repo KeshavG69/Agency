@@ -63,3 +63,17 @@ def test_a_titled_first_section_stays():
                                                  Section(heading="6.2 NAICS", paragraphs=["y"])])
     _lift_preamble(doc)
     assert len(doc.sections) == 2 and not doc.choices
+
+
+def test_assumptions_about_the_draft_move_to_the_reviewer():
+    from agent.proposal_writer import _sort_assumptions
+
+    doc = WrittenDocument(title="V3", sections=[Section(heading="1", paragraphs=["x"])], assumptions=[
+        "TeraSense limits this volume to 12 pages total and 4 pages per reference.",
+        "No teaming partner is proposed, per the reviewer's note.",
+        "The Government provides workstations in Elizabeth City, North Carolina.",
+        "The staff work 0800 to 1700 Eastern Time, Monday through Friday."])
+    _sort_assumptions(doc)
+    assert doc.assumptions == ["The Government provides workstations in Elizabeth City, North Carolina.",
+                               "The staff work 0800 to 1700 Eastern Time, Monday through Friday."]
+    assert len(doc.choices) == 2

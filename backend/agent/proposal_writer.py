@@ -99,8 +99,11 @@ class Section(BaseModel):
 class WrittenDocument(BaseModel):
     title: str
     sections: list[Section]
-    assumptions: list[str] = Field(default_factory=list, description="What you assumed where the "
-                                   "solicitation is silent, one per line")
+    assumptions: list[str] = Field(default_factory=list, description=(
+        "Printed in the document for the GOVERNMENT: what the offer assumes about the WORK where the "
+        "solicitation is silent (hours, workspace, start dates, volumes), one per line. Never about "
+        "this draft, its page count, the library, the reviewer or their notes, or what you chose: "
+        "those go in `choices`."))
     questions: list[str] = Field(default_factory=list, description="What to ask the contracting officer")
     commitments: list[str] = Field(default_factory=list, description="Every specific promise you made "
                                    "that no source states: schedules, reviews, staffing, targets")
@@ -140,7 +143,7 @@ _RFI_GUIDE = ("This is an RFI: the government wants information, not a proposal.
 
 
 def _lift_preamble(doc: "WrittenDocument") -> None:
-    """An RFI response opens with the first question. Untitled lines the writer puts before it are
+    """A response opens with its first heading. Untitled lines the writer puts before it are
     notes about the response ("Nexagen would bid as prime", "figures are unconfirmed"), written
     for the reviewer, not the evaluator: they move to `choices`, where the reviewer reads them,
     and out of the document. Seen on Sonnet 5.5 in four runs out of four (2026-12-10)."""
@@ -153,6 +156,25 @@ def _lift_preamble(doc: "WrittenDocument") -> None:
     if lines:
         doc.choices = [*doc.choices, "Opening notes moved out of the document: " + " ".join(lines)[:600]]
     doc.sections = doc.sections[1:]
+
+
+_ABOUT_DRAFT = re.compile(
+    r"\b(?:reviewer|draft|library|page limits?|pages? (?:total|per)|\d+ pages?\b|this volume|"
+    r"[a-z]+-page\b|limit(?:ed|s)? (?:each|this|the) (?:summary|volume|reference|section)|"
+    r"the volume|chose|chosen|selected|were picked|marked as|left out|per (?:the|your) note|"
+    r"writer'?s? note)|\[(?:NEEDS|CHECK)\b", re.I)
+
+
+def _sort_assumptions(doc: "WrittenDocument") -> None:
+    """Assumptions are printed for the government. One about the draft itself ("TeraSense limited
+    each summary to the two-page maximum", "no teaming partner, per the reviewer's note") is a
+    note for the reviewer: it moves to `choices`. Haiku and Sonnet both did it (2026-12-09/10)."""
+    keep, moved = [], []
+    for a in doc.assumptions:
+        (moved if _ABOUT_DRAFT.search(a or "") else keep).append(a)
+    if moved:
+        doc.assumptions = keep
+        doc.choices = [*doc.choices, *("Note (kept out of the document): " + m for m in moved)]
 
 
 def _response_name(company: str, voice: str = "") -> str:
@@ -203,7 +225,9 @@ EVERY FACT ABOUT THE COMPANY MUST COME FROM ITS LIBRARY, AND CODE CHECKS IT:
   clearances, certifications and education are filled in from the library by code. Never type them.
 - Each claim about work the company or a person did is a `Cited`: the claim, the `id` of the file
   it comes from, and 5-30 words copied exactly from THAT file. A claim about one contract must be
-  proven from that contract's own file, not another one.
+  proven from that contract's own file, not another one. Word the claim with the file's own words:
+  don't spell out an acronym the file doesn't spell out ("2ABCT" stays "2ABCT") or add names,
+  places or words the quote lacks, or the check can't match it and flags it.
 - In ordinary paragraphs, put [[file id|exact words from it]] right after any sentence that states
   a company fact (a past result, a customer, a number, a tool used before). Code deletes the marker
   before anyone reads the document, so the sentence must say everything without it: the marker is
@@ -408,8 +432,11 @@ def write_document(organization_id: str, opp: dict, outline: dict, item: dict, s
     else:
         message = f"{brief}{told}\n\nReturn the JSON."
     doc = run_structured(build, message, WrittenDocument, label=f"Writer {str(item.get('title'))[:40]}")
-    if outline.get("solicitation_type") == "rfi":
-        _lift_preamble(doc)
+    # Every document opens with its first heading: untitled lines before it were notes about the
+    # draft on RFIs and proposals alike ("The reviewer's note prohibits a Teaming Partner…",
+    # TeraSense Volume 2, 2026-12-10).
+    _lift_preamble(doc)
+    _sort_assumptions(doc)
     if session_id:
         _trim_session(session_id)
     return doc
