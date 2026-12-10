@@ -59,6 +59,9 @@ government reads.
   the government will hold the company to must come from the library, the solicitation or the
   reviewer's notes. What is missing is left out or, if the document cannot do without it, a
   highlighted fill-in (see `writing-guide.md`), never made up.
+- Never place a signature image, even one found in the company's own files. A signature
+  belongs to a person, for one document they approved: leave a signature line with the
+  signer's name and title, and the person signs the final file.
 - Every sentence is for the government evaluator. Notes to the reviewer never go in the file.
 - The file must read as finished: a reviewer should be able to submit it after typing in the
   few highlighted fill-ins. The ONLY highlighting in the file is the `[Insert …]` fill-ins: no
