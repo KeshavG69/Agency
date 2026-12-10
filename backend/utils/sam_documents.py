@@ -98,6 +98,13 @@ _BOILERPLATE = re.compile(
     r"|format(ting)?\s+(guide|instructions?))\b",
     re.I,
 )
+# Never boilerplate, whatever else the name says. An amendment changes the bid, and the
+# solicitation and amendment FORMS (SF 30 amendment, SF 33 / SF 1449 / SF 18 / SF 26 / SF 1442
+# solicitation) carry the bid itself: "Solicitation Amendment …0002 SF 30.pdf" was dropped as
+# a standard form (Selfridge refuse RFQ, 2026-12-10), so both amendments went unread.
+_NEVER_BOILERPLATE = re.compile(
+    r"\b(amend(ment)?s?|amd|modification|sf[-\s]?(30|33|18|26|1442|1449))\b", re.I,
+)
 # Tokens that mark a VERSION of a document rather than a different document. Stripped when
 # grouping, so "…Solicitation -Amend 2.pdf" and "…Solicitation v4.pdf" are seen as one file.
 _VERSION_TOKENS = re.compile(
@@ -170,7 +177,7 @@ def _tier(name: str) -> int:
     words = _words(name)
     if _TIER0.search(words):
         return 0
-    if _TIER1.search(words):
+    if _TIER1.search(words) or _NEVER_BOILERPLATE.search(words):
         return 1
     return 2
 
@@ -246,7 +253,7 @@ def select_attachments(raw: list[dict]) -> list[Attachment]:
             att.reason = f"format {att.ext or '?'} not parsed"
         elif att.size and att.size > MAX_FILE_BYTES:
             att.reason = f"too large ({att.size // 1024 ** 2} MB)"
-        elif _BOILERPLATE.search(_words(name)):
+        elif _BOILERPLATE.search(_words(name)) and not _NEVER_BOILERPLATE.search(_words(name)):
             att.reason = "boilerplate (clauses / forms / pricing)"
         out.append(att)
 

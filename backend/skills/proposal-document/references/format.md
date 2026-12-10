@@ -43,7 +43,8 @@ counts against the limit) always win over what you learn.
 The company's logo is usually inside its past proposals. `library_file_images` on a .docx or
 .pptx proposal saves every picture into the working directory and shows you a small preview of
 each, so you can tell which file is the logo (and which are customer insignia you must not
-reuse on a different customer's proposal). Place it where the company places it.
+reuse on a different customer's proposal). Place it where the company places it. Never reuse
+a signature image: leave a signature line for the signer.
 
 ## 3. What every submitted volume needs, whatever the look
 
