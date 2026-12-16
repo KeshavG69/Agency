@@ -200,17 +200,28 @@ def org_chart(boxes, lines, path="org.png", size=(10, 5.5)):
     fig.savefig(path, dpi=200, bbox_inches="tight"); plt.close(fig); return path
 
 def gantt(tasks, milestones, path="timeline.png", xlabel="Calendar days from award", size=(10, 4)):
-    """tasks: [(label, start, end, colour_hex)]; milestones: [(label, day)]."""
+    """tasks: [(label, start, end, colour_hex)]; milestones: [(label, day)].
+    Milestone labels sit above the chart; one that would touch its neighbour moves up a row,
+    so close milestones never print on top of each other."""
     fig, ax = plt.subplots(figsize=size)
     for i, (label, a, b, colour) in enumerate(tasks):
         ax.barh(i, b - a, left=a, color=colour, height=0.55)
     ax.set_yticks(range(len(tasks)), [t[0] for t in tasks], fontsize=8, family="serif")
     ax.invert_yaxis()
-    for label, day in milestones:
-        ax.axvline(day, color="#2E7D32", ls=":", lw=1)
-        ax.text(day, -0.8, label, fontsize=8, color="#2E7D32", ha="center", family="serif")
     ax.set_xlabel(xlabel, fontsize=8, family="serif"); ax.tick_params(axis="x", labelsize=8)
     for side in ("top", "right"): ax.spines[side].set_visible(False)
+    fig.canvas.draw(); r = fig.canvas.get_renderer()
+    top = ax.get_xaxis_transform()            # x = days, y = fraction of the plot's height
+    lanes = []                                # right edge (pixels) of the last label in each row
+    for label, day in sorted(milestones, key=lambda m: m[1]):
+        ax.axvline(day, color="#2E7D32", ls=":", lw=1)
+        t = ax.text(day, 1.02, label, fontsize=8, color="#2E7D32", ha="center", va="bottom",
+                    family="serif", transform=top, clip_on=False)
+        box = t.get_window_extent(r)
+        row = next((k for k, right in enumerate(lanes) if box.x0 > right + 6), len(lanes))
+        if row == len(lanes): lanes.append(0)
+        lanes[row] = box.x1
+        t.set_y(1.02 + row * (box.height * 1.3) / ax.bbox.height)
     fig.savefig(path, dpi=200, bbox_inches="tight"); plt.close(fig); return path
 
 # --- page break, headings ---
@@ -228,5 +239,7 @@ Notes:
 - An image saved by `library_file_images` is in the working directory under the name it reported.
 - Build twice: once to learn the page of every heading (`run_python` reports them), then again
   with those numbers in the contents and the compliance map.
+- For any schedule, call `gantt` as written; don't place milestone labels by hand. It moves
+  labels that would collide up a row. Look at the figure in `view_my_document` anyway.
 - Plan each figure's layout before drawing: boxes must not overlap and text must fit (keep
   labels to two short lines; widen the box or drop to 7.5 pt if not).
