@@ -119,11 +119,20 @@ def _layout(path: Path) -> dict:
 
 
 def document_tools(organization_id: str, employee_email: str | None, workdir: Path, on_call=None):
-    from client.library_store import get_library_store
+    from client.library_store import UPLOAD, get_library_store
     from utils.file_store import download
 
     store = get_library_store()
     rows = {r["item_id"]: r for r in store.analysed(organization_id, email=employee_email)}
+
+    def fetch(r: dict) -> bytes:
+        """A library file's bytes. Uploads live in our own storage, not SharePoint or Drive."""
+        if r.get("source") == UPLOAD:
+            from tasks.library_tasks import _uploaded_bytes
+            key = store.docs.find_one({"organization_id": organization_id, "item_id": r["item_id"]},
+                                      {"_id": 0, "object_key": 1}) or {}
+            return _uploaded_bytes({**r, **key})
+        return download(organization_id, r.get("drive_id"), r["item_id"])
 
     def list_library_files() -> str:
         """Every file in the company's library: id, name, category (past_proposal,
@@ -158,7 +167,7 @@ def document_tools(organization_id: str, employee_email: str | None, workdir: Pa
             src = workdir / "_library" / f"{file_id[:8]}_{name}"
             if not src.exists():
                 src.parent.mkdir(exist_ok=True)
-                src.write_bytes(download(organization_id, r.get("drive_id"), file_id))
+                src.write_bytes(fetch(r))
             images, shown, total = _page_images(_as_pdf(src), pages)
         except Exception as exc:  # noqa: BLE001
             logger.warning("view_library_file %s: %s", file_id, exc)
@@ -199,7 +208,7 @@ def document_tools(organization_id: str, employee_email: str | None, workdir: Pa
             return "Only Word, PowerPoint and Excel files carry extractable images here."
         try:
             from PIL import Image as PILImage
-            data = download(organization_id, r.get("drive_id"), file_id)
+            data = fetch(r)
             out, previews = [], []
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for n in z.namelist():
