@@ -15,7 +15,6 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 
-import httpx
 from agno.agent import Agent
 from pydantic import BaseModel, Field
 
@@ -25,29 +24,12 @@ from utils.structured import run_structured
 
 logger = logging.getLogger(__name__)
 
-_DETAIL_URL = "https://sam.gov/api/prod/opps/v2/opportunities/{nid}"
-_HEADERS = {"Accept": "application/hal+json", "User-Agent": "Mozilla/5.0"}
 
 # Cheap gate before any model call: a description without one of these words is never restricted.
 _HINT = re.compile(
     r"\b(CUI|controlled unclassified|restricted|upon request|on request|by request|"
     r"bidders'?|proposers'?|reading room|library|JCP|joint certification|DD[- ]?254|classified|"
     r"export[- ]controlled|ITAR|EAR99|request (the|these|access|a copy))\b", re.I)
-
-
-def notice_description(notice_id: str) -> str:
-    """The notice's description as plain text, from SAM.gov's public detail (no API key).
-    Empty on any failure: a missing description means no check, never a wrong one."""
-    from utils.signature import html_to_text
-
-    try:
-        r = httpx.get(_DETAIL_URL.format(nid=notice_id), headers=_HEADERS, timeout=30)
-        r.raise_for_status()
-        blocks = (r.json() or {}).get("description") or []
-        return " ".join(" ".join(html_to_text(b.get("body") or "").split()) for b in blocks if b.get("body"))
-    except Exception as exc:  # noqa: BLE001
-        logger.info("Notice description unavailable for %s: %s", notice_id, exc)
-        return ""
 
 
 class RestrictedReading(BaseModel):
@@ -176,7 +158,7 @@ def check_opportunity(opportunity_id: str, organization_id: str) -> dict | None:
     Returns the stored request, or None when nothing is withheld. Never raises."""
     from agent.company_profile import company_card
     from client.crm_store import get_crm_store
-    from utils.sam_documents import list_attachments
+    from utils.sam_documents import list_attachments, notice_description
 
     crm = get_crm_store()
     opp = crm.get_opportunity(opportunity_id, organization_id)

@@ -182,6 +182,28 @@ def _tier(name: str) -> int:
     return 2
 
 
+
+_DETAIL_URL = "https://sam.gov/api/prod/opps/v2/opportunities/{nid}"
+_DETAIL_HEADERS = {"Accept": "application/hal+json", "User-Agent": "Mozilla/5.0"}
+NOTICE_HEADING = "SAM.gov notice page (the description written on the notice itself)"
+
+
+def notice_description(notice_id: str) -> str:
+    """The text written on the notice's SAM.gov page, as plain text (public, no API key).
+    It often carries what the attachments don't: due dates, phases, how to get CUI documents,
+    submission rules, or the whole solicitation when nothing is attached. Empty on any failure."""
+    from utils.signature import html_to_text
+
+    try:
+        r = httpx.get(_DETAIL_URL.format(nid=notice_id), headers=_DETAIL_HEADERS, timeout=30)
+        r.raise_for_status()
+        blocks = (r.json() or {}).get("description") or []
+        return "\n\n".join(" ".join(html_to_text(b.get("body") or "").split())
+                           for b in blocks if b.get("body"))
+    except Exception as exc:  # noqa: BLE001
+        logger.info("Notice description unavailable for %s: %s", notice_id, exc)
+        return ""
+
 def list_attachments(notice_id: str) -> Optional[list[dict]]:
     """The raw attachment records SAM.gov holds for a notice.
 
@@ -309,12 +331,17 @@ def fetch_solicitation_documents(
         result.error = "listing failed"  # transient: the caller must NOT record a fingerprint
         return result
     result.fingerprint = fingerprint(raw)
+    page = notice_description(notice_id)
+    page_text = f"===== FILE: {NOTICE_HEADING} =====\n{page}" if page else ""
     if not raw:
+        if page_text:  # everything is written on the page: that IS the solicitation
+            result.text = page_text[:MAX_CHARS_PER_FILE]
+            return result
         result.error = "no attachments"
         return result
 
     atts = select_attachments(raw)
-    texts: list[str] = []
+    texts: list[str] = [page_text] if page_text else []
     # Parse in priority order so, if anything fails, the PWS is the last thing to be lost.
     for a in sorted((x for x in atts if x.selected), key=lambda x: (x.tier, x.posted)):
         text = parse_document(a.download_url, max_chars=MAX_CHARS_PER_FILE, timeout=90.0,
@@ -327,6 +354,13 @@ def fetch_solicitation_documents(
         result.parsed += 1
 
     result.attachments = [a.manifest() for a in atts]
+    if not result.parsed and page_text:
+        # Keep what the page says, and still report failed files so the caller retries them.
+        result.attachments = [a.manifest() for a in atts]
+        result.text = page_text[:MAX_CHARS_PER_FILE]
+        if any(m["reason"] == "could not be read" for m in result.attachments):
+            result.error = "unreadable files"
+        return result
     if not texts:
         # Two different outcomes, and only one of them is final:
         #   nothing was selectable (links only, forms only, superseded) -> nothing to do, ever

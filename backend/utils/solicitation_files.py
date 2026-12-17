@@ -16,7 +16,7 @@ from app.settings import settings
 from client.crm_store import get_crm_store
 from client.idrive_storage import get_idrive_storage
 from utils.doc_parse import parse_document
-from utils.sam_documents import list_attachments, select_attachments
+from utils.sam_documents import NOTICE_HEADING, list_attachments, notice_description, select_attachments
 
 logger = logging.getLogger(__name__)
 
@@ -85,10 +85,11 @@ def _manual_files(opp: dict) -> list[tuple[str, str]]:
 
 
 def _sam_files(notice_id: str, result: SolicitationFiles) -> list[tuple[str, str]]:
+    page = notice_description(notice_id)
+    out = [(NOTICE_HEADING, page)] if page else []
     raw = list_attachments(notice_id)
     if not raw:
-        return []
-    out = []
+        return out
     for a in select_attachments(raw):
         if not a.selected:
             result.not_read.append(a.name)  # named for the model: a required blank form lives here
