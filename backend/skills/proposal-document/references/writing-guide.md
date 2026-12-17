@@ -53,6 +53,41 @@
    in the JSON summary. Never put `[CHECK…]` or doubts in the text. Never leave a requirement
    unanswered because a detail is missing.
 
+## Choosing references (experience and past performance)
+
+When the document cites the company's past contracts, the choice of contracts decides most of the
+score, so choose like an evaluator, not by which work sounds most similar:
+
+1. List every contract the library can prove, with its size (staff, value), its ratings (CPARS,
+   PPQs, award fees, customer letters) and how long it has run.
+2. Rank them by what the solicitation says it scores. Usually that is size close to this
+   contract's, a real rating (an actual "Excellent" or "Very Good" beats any number of kind
+   words), the risks the government named (staffing continuity, transition, a function such as
+   HAZMAT) and recency. Similar-sounding work is only one factor.
+3. A contract whose work differs but whose size, rating and management problems match is often
+   the strongest reference. Use it, say plainly that the services differ, and show why the
+   management that matters is the same.
+4. Keep the same references in every volume of the response (corporate experience, past
+   performance, and any proof cited in the management volume), and cite each by its current
+   contract number with the predecessor named after it.
+
+5. For each reference, give the evaluator a short side-by-side against this contract (size,
+   scope, complexity: theirs vs this one) and what the company will carry over to this work.
+
+Say which references you chose and why in `choices`.
+
+## Words that cost points
+
+Past proposals hold the company's facts and methods, but also its weak habits. Take the facts
+and approaches; leave out filler that tells an evaluator there is no proof:
+
+- Never write that reviews are "glowing", that the company "hopes" or "anticipates" a good CPARS,
+  or that praise "will be reflected" in a rating. State the rating the company has; where it has
+  none, state the facts (follow-on award, full staffing, day-one transition) and let them speak.
+- Say each thing once. A past performance volume does not repeat the corporate experience
+  volume's descriptions: it gives the contract data the solicitation asks for, then evidence of
+  quality, customer satisfaction and staffing continuity. Space is for new proof, not re-telling.
+
 ## Company details
 
 Use the company's legal name, address, UEI, CAGE, website, socio-economic status, contract
