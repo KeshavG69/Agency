@@ -68,8 +68,10 @@ a signature image: leave a signature line for the signer.
   contained in this data if it is obtained from another source without restriction. The data
   subject to this restriction are contained in all sheets of this proposal that are marked with
   the legend."
-- A cover / transmittal letter when the solicitation asks for one or the first volume of a
-  multi-volume response has one in the company's proposals: date, ATTN contracting officer and
+- A cover / transmittal letter on the first volume of every response (Volume 1, or the only
+  document), unless the solicitation forbids one. It sits right after the cover and almost never
+  counts against the page limit (check), so it costs nothing and is the first thing the
+  contracting officer reads. Contents: date, ATTN contracting officer and
   specialist, REF solicitation, what is submitted (every volume), amendments acknowledged by
   number and date, the statements the solicitation asks for (no conflicts of interest, terms
   accepted, no exceptions, offer validity, subcontracting), the authorised negotiator's details,

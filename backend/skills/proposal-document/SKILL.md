@@ -34,7 +34,9 @@ government reads.
    performance files and CPARS are the proof of work actually done. Read whole files with
    `read_library_file` when a search hit looks important. Use `search_web` for the agency, the
    program and current practice.
-5. **Plan the document** against the scoring: one heading per thing the government asked for,
+5. **Plan the document** against the scoring. If it cites past contracts (experience, past
+   performance, or proof in a management volume), choose them first, as `writing-guide.md`
+   "Choosing references" says. Then plan: one heading per thing the government asked for,
    in its order and with its numbering, and the page share each part gets. Work out exactly what
    counts against the page limit: solicitations usually leave the cover, cover letter, table of
    contents and required forms OUT of the count. Front matter that doesn't count is free: use it
