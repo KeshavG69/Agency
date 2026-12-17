@@ -254,6 +254,19 @@ class CRMStore:
         doc = self.opps.find_one({"_id": oid, "organization_id": organization_id})
         return _serialize(doc) if doc else None
 
+    def set_restricted_documents(self, opportunity_id: str, organization_id: str,
+                                 request: dict | None) -> None:
+        """Store (or, with None, clear) the drafted request for documents SAM.gov withholds."""
+        try:
+            oid = ObjectId(opportunity_id)
+        except Exception:
+            return
+        key = {"_id": oid, "organization_id": organization_id}
+        if request is None:
+            self.opps.update_one(key, {"$unset": {"restricted_documents": ""}})
+        else:
+            self.opps.update_one(key, {"$set": {"restricted_documents": request}})
+
     # --- capture gate (human approval) ------------------------------------
     def mark_capture_approved(self, opportunity_id: str) -> None:
         """Human-approve an opportunity for capture (lets the capture agents run).

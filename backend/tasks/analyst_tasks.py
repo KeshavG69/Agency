@@ -57,6 +57,13 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
 
     human_owned = crm.apply_verdict(opp["id"], verdict)
 
+    # A bid we'd pursue may have documents SAM.gov doesn't post (CUI, by request). Find them now
+    # and draft the request, so the rep isn't writing a white paper from the attachments alone.
+    if verdict.bid_decision == "Bid" and opp.get("source") == "sam.gov" and opp.get("organization_id"):
+        from agent.restricted_docs import check_opportunity  # lazy: keeps worker start-up light
+
+        check_opportunity(str(opp["id"]), str(opp["organization_id"]))
+
     name = opp.get("title") or "opportunity"
     # A pursuit whose decision a rep made by hand is theirs to run: the Analyst refreshes its
     # analysis but does not create calls or "Revisit" tasks on it, and does not schedule a

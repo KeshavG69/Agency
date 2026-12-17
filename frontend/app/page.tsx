@@ -10,6 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import RestrictedDocs from "@/app/RestrictedDocs";
 import { AgentTrail } from "@/components/agent/AgentTrail";
 import { PageTransition, switchView } from "@/components/PageTransition";
 import { useQueryState, useQueryStates, parseAsString, debounce } from "nuqs";
@@ -2306,6 +2307,7 @@ function InfoTab({ opp }: { opp: Opportunity }) {
       {/* The same judgement the rationale explains in prose — as a meter plus each risk
           with its own reasoning, so it can be skimmed and sorted rather than read. */}
       <RiskMeter level={opp.risk_level} factors={opp.risk_factors} />
+      <RestrictedDocs opp={opp} />
       <div className="sec-title">Opportunity details</div>
       <div className="kv-grid">
         {rows.map(([k, v, mono]) => (
