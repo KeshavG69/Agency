@@ -389,6 +389,57 @@ class SetDecisionRequest(BaseModel):
     decision: str  # "Bid" | "Watch" | "No-Bid"
 
 
+class RestrictedRequest(BaseModel):
+    to: list[str]
+    subject: str
+    body: str
+
+
+@router.post("/{opportunity_id}/restricted-documents/check")
+def check_restricted_documents(opportunity_id: str,
+                               current_user: dict = Depends(get_current_user)) -> dict:
+    """Look again for solicitation documents SAM.gov withholds (CUI, by request) and redraft the
+    request. The Analyst does this on its own after a Bid; this is the on-demand version."""
+    org = str(current_user["organization_id"])
+    if get_crm_store().get_opportunity(opportunity_id, org) is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    from agent.restricted_docs import check_opportunity
+
+    return {"restricted_documents": check_opportunity(opportunity_id, org)}
+
+
+@router.post("/{opportunity_id}/restricted-documents/outlook")
+def draft_restricted_request(opportunity_id: str, body: RestrictedRequest,
+                             current_user: dict = Depends(get_current_user)) -> dict:
+    """Put the document request in the user's OWN Outlook Drafts. It is never sent from here."""
+    org = str(current_user["organization_id"])
+    crm = get_crm_store()
+    opp = crm.get_opportunity(opportunity_id, org)
+    if opp is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    to = [t.strip() for t in body.to if t.strip()]
+    if not to or not body.subject.strip():
+        raise HTTPException(status_code=400, detail="The email needs a recipient and a subject.")
+    email = (current_user.get("email") or "").lower()
+    name = " ".join(x for x in (current_user.get("firstName"), current_user.get("lastName")) if x)
+    text = body.body.replace("[Insert your email]", email or "[Insert your email]")
+    if name:
+        text = text.replace("[Insert your name]", name)
+    from utils.outlook_draft import OutlookNotConnected, create_draft
+
+    try:
+        draft = create_draft(email, to, body.subject, text, [])
+    except OutlookNotConnected:
+        raise HTTPException(status_code=409, detail="Connect Outlook first (Contacts page).")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Restricted-documents draft failed for %s: %s", opportunity_id, exc, exc_info=True)
+        raise HTTPException(status_code=502, detail="Outlook couldn't create the draft. Please try again.")
+    request = {**(opp.get("restricted_documents") or {}), "request_to": to[0], "subject": body.subject,
+               "body": text, "status": "draft_created"}
+    crm.set_restricted_documents(opportunity_id, org, request)
+    return {"created": True, "web_link": draft.get("web_link")}
+
+
 @router.post("/{opportunity_id}/decision")
 def set_decision(
     opportunity_id: str,

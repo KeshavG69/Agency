@@ -39,6 +39,8 @@ dependencies = [
     "msal>=1.37.0",
     "langfuse>=4.14.2",
     "openinference-instrumentation-openai>=0.1.53",
+    "pypdfium2>=5.10.1",
+    "pillow>=12.2.0",
 ]
 
 [dependency-groups]

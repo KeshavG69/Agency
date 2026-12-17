@@ -102,6 +102,8 @@ export interface Opportunity {
   // kept as fields so the UI can show a meter and name each risk with its reasoning.
   risk_level?: RiskLevel | null;
   risk_factors?: RiskFactor[];
+  // Solicitation documents SAM.gov doesn't post (CUI, by request), with the drafted request.
+  restricted_documents?: RestrictedDocuments | null;
   poc_name?: string;
   capture_approved?: boolean;
   captured_at?: string | null; // set when the Capture agent finishes its deliverables
@@ -205,6 +207,29 @@ export async function dismissMailTriage(id: string): Promise<void> {
 
 export async function draftMailTriageReply(id: string): Promise<{ drafting_started: boolean; task_id: string }> {
   const { data } = await apiClient.post(`/api/mail-triage/${id}/draft-reply`);
+  return data;
+}
+
+export type RestrictedDocuments = {
+  documents: string[];
+  request_to?: string | null;
+  subject: string;
+  body: string;
+  who_may_request?: string | null;
+  quote?: string;
+  status: "drafted" | "draft_created";
+};
+
+export async function checkRestrictedDocuments(id: string): Promise<{ restricted_documents: RestrictedDocuments | null }> {
+  const { data } = await apiClient.post(`/api/opportunities/${id}/restricted-documents/check`);
+  return data;
+}
+
+export async function draftRestrictedRequest(
+  id: string,
+  email: { to: string[]; subject: string; body: string },
+): Promise<{ created: boolean; web_link?: string | null }> {
+  const { data } = await apiClient.post(`/api/opportunities/${id}/restricted-documents/outlook`, email);
   return data;
 }
 

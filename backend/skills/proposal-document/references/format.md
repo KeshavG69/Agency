@@ -13,6 +13,12 @@ counts against the limit) always win over what you learn.
 1. From `list_library_files`, pick the company's most recent past proposals, preferring the
    same kind of document (a management volume for a management volume, an RFI response for an
    RFI). Prefer the .docx or .pdf the company actually submitted.
+   **Learn the format only from the company's OWN branded proposals.** A file written on a
+   customer's or consortium's template ("WHITE PAPER TEMPLATE", a government form, a prime's
+   volume the company wrote a section of) shows someone else's format: use its content, never its
+   look. The sign of a company's own proposal is its own logo on the cover and its own name in
+   the header or footer. If the first file you view isn't that, view another; keep going until
+   you have seen at least one.
 2. `view_library_file` on one or two of them: the cover and the first pages (`1-4`), then a
    few body pages with a table and a figure (look at the page list in the contents, or try a
    middle range such as `8-12`). Look at the last pages too if they hold forms or appendices.
@@ -45,6 +51,33 @@ The company's logo is usually inside its past proposals. `library_file_images` o
 each, so you can tell which file is the logo (and which are customer insignia you must not
 reuse on a different customer's proposal). Place it where the company places it. Never reuse
 a signature image: leave a signature line for the signer.
+
+Every document carries the company's logo. A logo found in one file that belongs to someone
+else (a consortium manager, a prime, a teammate, an agency) is never the company's: don't use
+it, and don't stop there. Run `library_file_images` on other proposals the company wrote itself
+until you find its own. Only if none of its files holds one, leave the logo out and say so in
+`gaps`.
+
+## Filling a government form
+
+When the solicitation supplies the form for this document (see SKILL.md step 3a):
+
+- Start from the government's file: `open_bid_file` saves it under `bid/`. In `run_python`,
+  open it with python-docx (`Document("bid/<name>.docx")`), fill it, and save as
+  `output.docx`. Never rebuild it from scratch: the evaluator compares it with the original.
+- Fill every field and table cell the company's files support; put the answer in the cell
+  beside or under the label. A field only a person can answer (a signature, a date of a
+  background investigation, a price) is a short highlighted `[Insert …]` fill-in in that cell.
+- Keep the form's headers, footers, markings (CUI banners, "Attachment 2" captions), numbering
+  and order. Delete the form's own instruction text only where the form says to; leave
+  examples rows only if the form says to keep them.
+- Repeat a block the form is built to repeat (one résumé block per key person, one row per
+  assertion) by copying its rows or paragraphs, not by inventing a new layout.
+- No company logo or cover on a government form unless the form has a place for one.
+- A form in Excel (pricing workbooks) is out of scope: say so in `gaps`.
+- Then LOOK at the result with `view_my_document` next to the original form's pages: the
+  columns must still fit (shorten long answers in narrow columns rather than letting one
+  word sit per line).
 
 ## 3. What every submitted volume needs, whatever the look
 

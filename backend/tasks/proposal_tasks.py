@@ -4,6 +4,7 @@ import os
 import re
 from datetime import datetime, timezone
 
+from app.settings import settings
 from app.worker import celery_app
 from client.crm_store import get_crm_store
 from client.requirements_store import get_requirements_store
@@ -135,6 +136,9 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
     say = _narrator(organization_id, opportunity_id, item_id)
     try:
         bid_files.bid_folder(organization_id, opportunity_id)  # before spending a model call
+        if settings.WRITER_ENGINE == "skill":
+            return _write_skill(organization_id, opportunity_id, item_id, employee_email,
+                                store, crm, row, item, opp, say, beat)
         source = store.source_text(organization_id, opportunity_id)
         # A rewrite picks up from this document's last draft (the writer's own session) and the
         # problems found in it; what the person told the writer counts as a source.
@@ -291,6 +295,105 @@ _SEARCHED = {
     "resumes": ("your team's resumes", "person", "people"),
     "library": ("your documents", "passage", "passages"),
 }
+
+
+def _skill_line(kind: str, what: str, found: int | None) -> str:
+    """The chat line for one step of the skill writer (agent/document_writer.py)."""
+    w = " ".join((what or "").split())[:120]
+    if kind == "read":
+        return f"Read “{w}” from your documents"
+    if kind == "view":
+        return "Checked the layout of my draft" if w.startswith("own draft") else f"Looked at the layout of “{w}”"
+    if kind == "build":
+        pages = w.replace("pages=", "")
+        return f"Built the document ({pages} pages)" if pages and pages != "None" else "Built the document"
+    if kind == "bid":
+        return "Checked the solicitation's files for a form to fill in" if w == "list files" else \
+            f"Opened the solicitation's “{w.removeprefix('open ')}”"
+    if kind == "images":
+        return f"Took your logo and pictures from “{w}”"
+    return _search_line(kind, what, found)
+
+
+def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employee_email: str | None,
+                 store, crm, row: dict, item: dict, opp: dict, say, beat) -> dict:
+    """The Write button on the skill writer: research, write, lay out and self-check in one agent
+    run (agent/document_writer.py), then save to the bid's folder like every other draft."""
+    import io
+
+    from docx import Document
+
+    from agent.company_profile import company_card
+    from agent.document_writer import write_with_skill
+    from agent.proposal_writer import _page_budget
+    from utils import bid_files
+    from utils.docx_writer import estimate_pages, front_matter
+    from utils.scrub import clean_file
+
+    source = store.source_text(organization_id, opportunity_id)
+    rewrite = any(f.get("generated") for f in item.get("files") or [])
+    approx = len(source) // 3000
+    say("step", "Read the solicitation" + (f" (about {approx} pages of text)" if approx >= 2 else ""))
+    brief = dict(item)
+    if rewrite:
+        current = _current_text(organization_id, item)
+        told = len(item.get("writer_notes") or [])
+        say("step", "Starting from my last draft"
+                    + (f" and the {told} thing{'s' if told != 1 else ''} you've told me" if told else ""))
+        if current:
+            brief["detail"] = (item.get("detail") or "") + (
+                "\n\nYOUR LAST DRAFT of this document (keep what works, fix what the reviewer told you, "
+                f"then rebuild the whole file):\n{current[:20000]}")
+    say("step", f"Writing “{item.get('title')}”" + (f" (page limit: {item.get('page_limit')})"
+                                                   if item.get("page_limit") else ""))
+    voice, learned_from = _voice_for(organization_id, item)
+    if learned_from:
+        say("step", f"Writing in your company's voice (learned from {learned_from} of its own documents)")
+
+    def on_step(kind: str, what: str, found: int | None) -> None:
+        beat()  # every tool call is progress: keeps a 10-minute write from looking stuck
+        say("step", _skill_line(kind, what, found))
+
+    res = write_with_skill(organization_id, {**opp, "id": opportunity_id}, row, brief, source,
+                           employee_email, voice=voice, on_search=on_step)
+    if not res.get("docx"):
+        raise RuntimeError("The writer finished without saving a document.")
+    summary = res.get("summary") or {}
+    if summary.get("choices"):
+        say("thinking", "\n".join(f"• {c}" for c in summary["choices"]))
+    beat()
+    card = company_card(organization_id)
+    gaps = [*(summary.get("gaps") or []), *(summary.get("to_verify") or [])]
+    text = "\n".join(p.text for p in Document(io.BytesIO(res["docx"])).paragraphs)
+    gaps += _identity_check(text, card)
+
+    legal = card.get("name") if card.get("uei") else None
+    prescribed = required_name(row, item, legal)
+    if title_rule(row) and not prescribed:
+        gaps.append(f'Rename the file to the solicitation\'s required title: "{title_rule(row)}". '
+                    "Add your UEI in Organisation settings and Collecct will name it for you.")
+    name = free_name(row, item_id, prescribed or _filename(item.get("title") or "Document"))
+    content = clean_file(name, res["docx"])
+    saved = bid_files.save(organization_id, opportunity_id, name, content,
+                           bid_files.subfolder_for(item.get("title")))
+    files = item.get("files") or []
+    kept = [f for f in files if not f.get("generated")]
+    previous = next((f["id"] for f in files if f.get("generated")), None)
+    doc_id = bid_files.record(opportunity_id, "proposal_writer", "proposal", name, saved, previous)
+    limit, _ = _page_budget(item.get("page_limit"))
+    cover, _ = front_matter(item.get("page_limit"), (row.get("format_rules") or {}).get("page_counting"))
+    pages = summary.get("pages") if isinstance(summary.get("pages"), int) else estimate_pages(content, skip_cover=cover)
+    if limit and pages > limit:
+        gaps.append(f"About {pages} pages against a {limit}-page limit — needs trimming.")
+    say("step", f"Saved “{name}” to the bid's folder")
+    say("ai", _summary(name, pages, limit, gaps, rewrite))
+    store.edit_item(organization_id, opportunity_id, item_id, {
+        "files": [*kept, {"id": doc_id, "title": name, "size": len(content), "generated": True,
+                          "edit_url": saved["edit_url"]}],
+        "gen_status": WRITTEN, "gen_error": None, "gaps": gaps, "pages": pages,
+    })
+    logger.info("Proposal (skill writer): wrote %s (%d gap(s))", name, len(gaps))
+    return {"item_id": item_id, "status": WRITTEN, "gaps": len(gaps)}
 
 
 def _search_line(kind: str, query: str, found: int | None) -> str:

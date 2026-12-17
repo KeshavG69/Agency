@@ -163,6 +163,10 @@ class Settings(BaseSettings):
     WRITER_MODEL: str = "anthropic/claude-sonnet-5.5"
     # How hard the writer thinks; "low" made Sonnet 5.5 skip most of its searches.
     WRITER_EFFORT: str = "medium"
+    # Which writer the Write button runs: "skill" = agent/document_writer.py (researches, lays out
+    # in the company's format or fills the government's form, self-checks); "classic" = the older
+    # proposal_writer pipeline. Switch back with WRITER_ENGINE=classic if the skill writer misbehaves.
+    WRITER_ENGINE: str = "skill"
     # Rating the company against a solicitation (agent/capability_agent.py): an agent per area
     # researches the library (searches, reads whole proposals) and picks the proof. DeepSeek
     # V4.1 Flash, the user's call (2026-12-10; $0.045/$0.25 per million tokens, 1M context,

@@ -32,3 +32,22 @@ def test_real_boilerplate_is_still_dropped():
     assert not got["Section I Clauses.pdf"][0]
     assert not got["Past Performance Questionnaire.docx"][0]
     assert not got["SF 330 Part II.pdf"][0]
+
+
+def test_notice_page_is_the_solicitation_when_nothing_is_attached(monkeypatch):
+    """Some notices write everything on the SAM.gov page and attach nothing: that page is read."""
+    import utils.sam_documents as sd
+
+    monkeypatch.setattr(sd, "notice_description", lambda nid: "Proposals due 8 January. Submit to the CO.")
+    docs = sd.fetch_solicitation_documents("abc", raw=[])
+    assert "Proposals due 8 January" in docs.text
+    assert sd.NOTICE_HEADING in docs.text
+    assert docs.error is None
+
+
+def test_no_page_and_no_attachments_still_reports_nothing(monkeypatch):
+    import utils.sam_documents as sd
+
+    monkeypatch.setattr(sd, "notice_description", lambda nid: "")
+    docs = sd.fetch_solicitation_documents("abc", raw=[])
+    assert docs.text == "" and docs.error == "no attachments"
