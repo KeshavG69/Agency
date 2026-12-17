@@ -20,10 +20,21 @@ government reads.
    - `format.md`: how to learn the company's own layout by LOOKING at its past proposals,
      and what every submitted volume needs whatever the look.
    - `python-docx-recipes.md`: working code for every layout piece.
-3. **Look at the company's format.** Follow `format.md`: view the cover and a few body pages
-   of one or two recent past proposals with `view_library_file`, get the logo with
-   `library_file_images`, and note the layout you will reproduce. This is quick (two or three
-   looks): the format is not the content, and it never replaces step 4.
+3. **Decide which format this document takes**, in this order, and say which in `choices`:
+   a. **A form the government supplies.** Run `list_bid_files`. If the solicitation gives a
+      template, form or worksheet for THIS document (the brief's REQUIRED FORMAT names it, or a
+      file's name or contents match this document: "Personnel and Facilities Template" for a
+      personnel document, "Résumé Template" for résumés), open it with `open_bid_file` and FILL
+      IT IN: keep its tables, fields, order, headers and markings. Its layout wins over the
+      company's. See `format.md` "Filling a government form".
+   b. **A layout the solicitation prescribes** (required headings, order, font, page limit,
+      volume naming) but no form: follow it, dressed in the company's look (c).
+   c. **Otherwise the company's own format.** Follow `format.md`: view the cover and a few body
+      pages of one or two of the company's own branded proposals with `view_library_file`, get
+      the logo with `library_file_images`, and reproduce that layout.
+   A form for a DIFFERENT document is not yours to fill (an attachment listing deliverables is
+   content to use, not a form). This step is quick: the format is not the content, and it never
+   replaces step 4.
 4. **Research the company: this is where the points come from.** Do it fully before you
    write, every time: at least eight library searches across the things this document must
    cover (each scored element, staffing and recruiting, transition, quality, the work itself,

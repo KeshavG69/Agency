@@ -58,6 +58,27 @@ it, and don't stop there. Run `library_file_images` on other proposals the compa
 until you find its own. Only if none of its files holds one, leave the logo out and say so in
 `gaps`.
 
+## Filling a government form
+
+When the solicitation supplies the form for this document (see SKILL.md step 3a):
+
+- Start from the government's file: `open_bid_file` saves it under `bid/`. In `run_python`,
+  open it with python-docx (`Document("bid/<name>.docx")`), fill it, and save as
+  `output.docx`. Never rebuild it from scratch: the evaluator compares it with the original.
+- Fill every field and table cell the company's files support; put the answer in the cell
+  beside or under the label. A field only a person can answer (a signature, a date of a
+  background investigation, a price) is a short highlighted `[Insert …]` fill-in in that cell.
+- Keep the form's headers, footers, markings (CUI banners, "Attachment 2" captions), numbering
+  and order. Delete the form's own instruction text only where the form says to; leave
+  examples rows only if the form says to keep them.
+- Repeat a block the form is built to repeat (one résumé block per key person, one row per
+  assertion) by copying its rows or paragraphs, not by inventing a new layout.
+- No company logo or cover on a government form unless the form has a place for one.
+- A form in Excel (pricing workbooks) is out of scope: say so in `gaps`.
+- Then LOOK at the result with `view_my_document` next to the original form's pages: the
+  columns must still fit (shorten long answers in narrow columns rather than letting one
+  word sit per line).
+
 ## 3. What every submitted volume needs, whatever the look
 
 - Everything the solicitation requires, under its headings and numbering, inside its page
