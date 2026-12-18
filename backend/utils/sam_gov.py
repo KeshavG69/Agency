@@ -726,3 +726,81 @@ def public_opportunities_by_naics(
         len(buckets), posted_within_days,
     )
     return buckets
+
+
+# ---------------------------------------------------------------------------
+# One notice from a link a person pastes (the "Add proposal → SAM.gov link" path). Public
+# endpoints only: the API key's daily quota is too small to spend on single imports.
+# ---------------------------------------------------------------------------
+_NOTICE_ID = re.compile(r"\b([0-9a-f]{32})\b", re.I)
+_ORG_URL = "https://sam.gov/api/prod/federalorganizations/v1/organizations/{oid}"
+_NOTICE_TYPES = {
+    "o": "Solicitation", "k": "Combined Synopsis/Solicitation", "p": "Presolicitation",
+    "r": "Sources Sought", "s": "Special Notice", "a": "Award Notice", "u": "Justification",
+    "g": "Sale of Surplus Property", "i": "Intent to Bundle Requirements",
+}
+
+
+def notice_id_from_url(text: str) -> str | None:
+    """The 32-character notice id in any SAM.gov opportunity link (sam.gov/opp/<id>/view,
+    sam.gov/workspace/contract/opp/<id>/view, ...) or the bare id itself."""
+    m = _NOTICE_ID.search(text or "")
+    return m.group(1).lower() if m else None
+
+
+def _agency_path(org_id: str | None) -> str | None:
+    if not org_id:
+        return None
+    try:
+        r = httpx.get(_ORG_URL.format(oid=org_id), headers=_SGS_HEADERS, timeout=_SGS_TIMEOUT)
+        r.raise_for_status()
+        org = (((r.json() or {}).get("_embedded") or [{}])[0] or {}).get("org") or {}
+        path = org.get("fullParentPathName") or org.get("name")
+        return path.replace(".", " › ") if path else None
+    except Exception as exc:  # noqa: BLE001 — the agency name is nice to have, not required
+        logger.debug("SAM.gov organization lookup failed for %s: %s", org_id, exc)
+        return None
+
+
+def public_opportunity(notice_id: str) -> Opportunity | None:
+    """One notice as our Opportunity, from SAM.gov's public notice page. None if not found."""
+    try:
+        r = httpx.get(_SGS_DETAIL_URL.format(nid=notice_id), headers=_SGS_HEADERS, timeout=_SGS_TIMEOUT)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        raw = r.json() or {}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("SAM.gov notice %s could not be fetched: %s", notice_id, exc)
+        raise
+    d = raw.get("data2") or {}
+    if not d.get("title"):
+        return None
+    sol = d.get("solicitation") or {}
+    naics = ((d.get("naics") or [{}])[0].get("code") or [None])[0]
+    pocs = d.get("pointOfContact") or []
+    poc = next((p for p in pocs if p.get("email")), pocs[0] if pocs else {})
+    pop = d.get("placeOfPerformance") or {}
+    pop_str = ", ".join(p for p in [(pop.get("city") or {}).get("name"), (pop.get("state") or {}).get("code"),
+                                    None if (pop.get("city") or pop.get("state")) else (pop.get("country") or {}).get("name")]
+                        if p) or None
+    set_aside = sol.get("setAside")
+    return Opportunity(
+        title=d["title"].strip(),
+        solicitation_number=(d.get("solicitationNumber") or "").strip() or None,
+        notice_id=notice_id,
+        agency=_agency_path(d.get("organizationId")),
+        naics=naics,
+        psc_code=d.get("classificationCode"),
+        place_of_performance=pop_str,
+        set_aside=None if not set_aside or set_aside == "NONE" else set_aside,
+        opp_type=_NOTICE_TYPES.get(d.get("type") or "", d.get("type")),
+        posted_date=_clean_date(raw.get("postedDate")),
+        response_deadline=_clean_date((sol.get("deadlines") or {}).get("response")),
+        poc_name=poc.get("fullName"),
+        poc_email=poc.get("email"),
+        link=f"https://sam.gov/opp/{notice_id}/view",
+        source="sam.gov",
+        extra={"via": "pasted-link", "set_aside_code": set_aside,
+               "response_deadline_full": (sol.get("deadlines") or {}).get("response")},
+    )
