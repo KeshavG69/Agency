@@ -395,6 +395,18 @@ export interface ManualOpportunityResult {
   processing: boolean;
 }
 
+// Add an opportunity from its SAM.gov link: the backend reads the notice, then pulls its files,
+// page text and the Analyst's verdict in the background (it shows under Ingesting meanwhile).
+export async function importFromSamLink(url: string): Promise<ManualOpportunityResult & { title?: string }> {
+  try {
+    const { data } = await apiClient.post("/api/opportunities/from-sam", { url });
+    return { files: 0, ...data };
+  } catch (e) {
+    const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Couldn't import that notice. Please try again.");
+  }
+}
+
 // Manually add an opportunity: title + solicitation number + description + files.
 // Multipart (files) → raw fetch + auth header, like uploadExcel. The backend uploads
 // the files, parses + digests them (small model), and runs the Analyst in the background.

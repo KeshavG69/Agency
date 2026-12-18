@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { createManualOpportunity, type ManualOpportunityResult } from "@/lib/data";
+import { createManualOpportunity, importFromSamLink, type ManualOpportunityResult } from "@/lib/data";
 import { organizationQuery } from "@/lib/queries";
 
 /**
- * Manually add an opportunity — title + solicitation number + description + files.
+ * Add an opportunity: paste its SAM.gov link (the notice, its files and page text are pulled
+ * in for you), or enter it by hand — title + solicitation number + description + files.
  * The backend uploads the files to iDrive, parses + digests them (small model), and
  * runs the Analyst in the background. Mirrors SharePointFolderPicker's modal shell
  * (.crm-* classes) and AssignModal's Escape-to-close + async-save pattern.
@@ -18,6 +19,8 @@ export default function AddOpportunityModal({
   onClose: () => void;
   onCreated: (r: ManualOpportunityResult) => void;
 }) {
+  const [mode, setMode] = useState<"sam" | "manual">("sam");
+  const [samUrl, setSamUrl] = useState("");
   const [title, setTitle] = useState("");
   const [number, setNumber] = useState("");
   const [description, setDescription] = useState("");
@@ -39,6 +42,21 @@ export default function AddOpportunityModal({
   }, [onClose, saving]);
 
   const removeFile = (idx: number) => setFiles((prev) => prev.filter((_, i) => i !== idx));
+
+  const importSam = async () => {
+    if (!samUrl.trim()) {
+      setError("Paste the notice's SAM.gov link.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      onCreated(await importFromSamLink(samUrl.trim()));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't import that notice. Please try again.");
+      setSaving(false);
+    }
+  };
 
   const save = async () => {
     if (!title.trim()) {
@@ -74,8 +92,9 @@ export default function AddOpportunityModal({
           <div>
             <h2>Add opportunity</h2>
             <div className="crm-sub">
-              Add a solicitation or GSA RFQ by hand. Attach its documents — they’re parsed and
-              the Analyst scores it once processing finishes. The due date sets your task timeline.
+              {mode === "sam"
+                ? "Paste a SAM.gov link. Collecct reads the notice, its files and the text on its page, and the Analyst scores it once that finishes."
+                : "Add a solicitation or GSA RFQ by hand. Attach its documents — they’re parsed and the Analyst scores it once processing finishes. The due date sets your task timeline."}
             </div>
           </div>
           <button className="crm-x" onClick={onClose} aria-label="Close" disabled={saving}>
@@ -84,6 +103,29 @@ export default function AddOpportunityModal({
         </div>
 
         <div className="crm-body">
+          <div className="view-tabs">
+            <button className={`view-tab ${mode === "sam" ? "on" : ""}`} onClick={() => { setMode("sam"); setError(null); }} disabled={saving}>
+              SAM.gov link
+            </button>
+            <button className={`view-tab ${mode === "manual" ? "on" : ""}`} onClick={() => { setMode("manual"); setError(null); }} disabled={saving}>
+              Enter by hand
+            </button>
+          </div>
+
+          {mode === "sam" ? (
+            <label className="aof-field">
+              <span className="aof-label">SAM.gov link *</span>
+              <input
+                className="aof-input"
+                value={samUrl}
+                onChange={(e) => setSamUrl(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !saving && importSam()}
+                placeholder="https://sam.gov/opp/…/view"
+                autoFocus
+              />
+            </label>
+          ) : (
+          <>
           <label className="aof-field">
             <span className="aof-label">Title *</span>
             <input
@@ -91,7 +133,6 @@ export default function AddOpportunityModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Medical-Grade Water Quality Testing Services"
-              autoFocus
             />
           </label>
 
@@ -191,19 +232,29 @@ export default function AddOpportunityModal({
               </ul>
             )}
           </div>
+          </>
+          )}
 
           {error && <div className="crm-state crm-err">{error}</div>}
         </div>
 
         <div className="crm-foot">
-          <span className="crm-total">{files.length ? `${files.length} file${files.length > 1 ? "s" : ""}` : "No files"}</span>
+          <span className="crm-total">
+            {mode === "sam" ? "Files are pulled from SAM.gov" : files.length ? `${files.length} file${files.length > 1 ? "s" : ""}` : "No files"}
+          </span>
           <div className="crm-actions">
             <button className="sel-link" onClick={onClose} disabled={saving}>
               Cancel
             </button>
-            <button className="btn primary" onClick={save} disabled={saving || !title.trim()}>
-              {saving ? "Adding…" : "Add opportunity"}
-            </button>
+            {mode === "sam" ? (
+              <button className="btn primary" onClick={importSam} disabled={saving || !samUrl.trim()}>
+                {saving ? "Importing…" : "Import from SAM.gov"}
+              </button>
+            ) : (
+              <button className="btn primary" onClick={save} disabled={saving || !title.trim()}>
+                {saving ? "Adding…" : "Add opportunity"}
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -38,6 +38,39 @@ def _upload_one(file_path: str, org: str, opp_id: str, filename: str) -> tuple[s
     )
 
 
+class SamLink(BaseModel):
+    url: str
+
+
+@router.post("/from-sam")
+def import_from_sam_link(body: SamLink, current_user: dict = Depends(get_current_user)) -> dict:
+    """Add an opportunity by pasting its SAM.gov link: the notice's details now, then its files,
+    page text and the Analyst's verdict in the background (it shows under Ingesting meanwhile)."""
+    from utils.sam_gov import notice_id_from_url, public_opportunity
+
+    notice_id = notice_id_from_url(body.url)
+    if not notice_id:
+        raise HTTPException(status_code=400, detail=(
+            "That doesn't look like a SAM.gov opportunity link. Copy the address of the notice's "
+            "page, for example https://sam.gov/opp/…/view."))
+    try:
+        opp = public_opportunity(notice_id)
+    except Exception:  # noqa: BLE001 — the real error is logged in public_opportunity
+        raise HTTPException(status_code=502, detail="SAM.gov didn't respond. Try again in a minute.")
+    if opp is None:
+        raise HTTPException(status_code=404, detail="SAM.gov has no notice at that link.")
+
+    organization_id = str(current_user["organization_id"])
+    crm = get_crm_store()
+    action, opportunity_id = crm.upsert_opportunity(opp, organization_id)
+    crm.set_ingesting(opportunity_id, organization_id, True)
+    from tasks.sam_document_tasks import import_from_link
+
+    import_from_link.delay(opportunity_id, organization_id)
+    return {"opportunity_id": opportunity_id, "created": action == "created", "title": opp.title,
+            "processing": True}
+
+
 @router.post("/manual")
 async def create_manual_opportunity(
     title: str = Form(...),

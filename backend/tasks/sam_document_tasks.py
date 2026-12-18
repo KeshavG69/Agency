@@ -201,3 +201,22 @@ def backfill(organization_id: str | None = None, limit: int | None = None,
         fetch_for_opportunity.delay(str(r["_id"]), str(r["organization_id"]), reanalyze=reanalyze)
     logger.info("SAM documents backfill: queued %d open opportunities", len(rows))
     return {"queued": len(rows)}
+
+
+@celery_app.task(name="sam_documents.import_from_link", max_retries=0)
+def import_from_link(opportunity_id: str, organization_id: str) -> dict:
+    """A notice a person added by pasting its SAM.gov link: its files and page text, then the
+    Analyst's verdict (a requested run, so it goes ahead even while the daily scan is off)."""
+    crm = get_crm_store()
+    res: dict = {}
+    try:
+        res = attach_documents(opportunity_id, organization_id, force=True)
+    except Exception as exc:  # noqa: BLE001 — the verdict still runs on the notice's own fields
+        logger.warning("SAM link import: documents failed for %s: %s", opportunity_id, exc)
+    finally:
+        opp = crm.get_opportunity(opportunity_id, organization_id)
+        if opp:
+            from tasks.analyst_tasks import analyze_opportunity_task  # lazy: avoid task import cycle
+
+            analyze_opportunity_task.delay(opp, requested=True)
+    return {"opportunity_id": opportunity_id, **res}
