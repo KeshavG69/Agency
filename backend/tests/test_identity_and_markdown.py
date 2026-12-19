@@ -84,3 +84,12 @@ def test_filename_keeps_accented_letters_readable():
 
     assert _filename("Key Personnel Résumés") == "Key Personnel Resumes.docx"
     assert _filename("Proposal Cross-Reference / Compliance Matrix") == "Proposal Cross-Reference Compliance Matrix.docx"
+
+
+def test_writer_summary_fields_accept_text_or_list():
+    from tasks.proposal_tasks import _as_list
+
+    assert _as_list(["Filled the form", " Kept the header "]) == ["Filled the form", "Kept the header"]
+    assert _as_list("Filled the government's form, three times") == ["Filled the government's form, three times"]
+    assert _as_list("- Signature needed\n- Date of award") == ["Signature needed", "Date of award"]
+    assert _as_list(None) == [] and _as_list(7) == []

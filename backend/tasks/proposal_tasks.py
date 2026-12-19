@@ -319,6 +319,16 @@ def _skill_line(kind: str, what: str, found: int | None) -> str:
     return _search_line(kind, what, found)
 
 
+def _as_list(value) -> list[str]:  # noqa: ANN001
+    """A summary field as a list of lines: the writer sometimes answers one text, not a list
+    (a string iterated as a list printed "• F • i • l • l…" and hid every gap)."""
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        return [ln.strip(" -•*\t") for ln in re.split(r"\n+|;\s+(?=[A-Z])", value) if ln.strip(" -•*\t")]
+    return []
+
+
 def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employee_email: str | None,
                  store, crm, row: dict, item: dict, opp: dict, say, beat) -> dict:
     """The Write button on the skill writer: research, write, lay out and self-check in one agent
@@ -363,11 +373,11 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
     if not res.get("docx"):
         raise RuntimeError("The writer finished without saving a document.")
     summary = res.get("summary") or {}
-    if summary.get("choices"):
-        say("thinking", "\n".join(f"• {c}" for c in summary["choices"]))
+    if _as_list(summary.get("choices")):
+        say("thinking", "\n".join(f"• {c}" for c in _as_list(summary.get("choices"))))
     beat()
     card = company_card(organization_id)
-    gaps = [*(summary.get("gaps") or []), *(summary.get("to_verify") or [])]
+    gaps = [*_as_list(summary.get("gaps")), *_as_list(summary.get("to_verify"))]
     text = "\n".join(p.text for p in Document(io.BytesIO(res["docx"])).paragraphs)
     gaps += _identity_check(text, card)
 
