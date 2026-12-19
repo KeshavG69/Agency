@@ -72,6 +72,12 @@ def read_requirements_task(self, opportunity_id: str, organization_id: str) -> d
             return {"opportunity_id": opportunity_id, "status": "failed"}
         outline = read_requirements(opp.get("title") or "this solicitation", files.text)
     except Exception as exc:  # noqa: BLE001 — a dropped connection is worth a retry
+        from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
+
+        if out_of_credits(exc):
+            logger.warning("Requirements read: out of AI credits for %s", opportunity_id)
+            store.mark_failed(organization_id, opportunity_id, OUT_OF_CREDITS)
+            return {"opportunity_id": opportunity_id, "status": "failed"}
         if self.request.retries < self.max_retries:
             logger.warning("Requirements read failed for %s, retrying: %s", opportunity_id, exc)
             raise self.retry(exc=exc)

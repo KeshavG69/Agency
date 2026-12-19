@@ -12,8 +12,18 @@ WORKDIR /app
 #  - libreoffice-*: the docx/pptx agent skills shell out to `soffice` for PDF
 #    conversion / thumbnails (agent/skills/*/scripts/office/soffice.py).
 #  - tini: PID 1 (see ENTRYPOINT below).
+#  - fonts: the writer measures page counts by converting its .docx with LibreOffice. Without
+#    fonts the slim image substitutes whatever it has, so "15 pages" here could be 14 or 16 in
+#    Word, against pass/fail page limits. Liberation has the same metrics as Times New Roman,
+#    Arial and Courier New; Carlito as Calibri; Caladea as Cambria; DejaVu covers ✓ ☐ ☒.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
+    fontconfig \
+    fonts-liberation \
+    fonts-liberation2 \
+    fonts-crosextra-carlito \
+    fonts-crosextra-caladea \
+    fonts-dejavu-core \
     curl \
     build-essential \
     libgomp1 \

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createManualOpportunity, importFromSamLink, type ManualOpportunityResult } from "@/lib/data";
 import { organizationQuery } from "@/lib/queries";
+import { useToastStore } from "@/lib/stores/toastStore";
 
 /**
  * Add an opportunity: paste its SAM.gov link (the notice, its files and page text are pulled
@@ -19,6 +20,7 @@ export default function AddOpportunityModal({
   onClose: () => void;
   onCreated: (r: ManualOpportunityResult) => void;
 }) {
+  const toast = useToastStore((s) => s.push);
   const [mode, setMode] = useState<"sam" | "manual">("sam");
   const [samUrl, setSamUrl] = useState("");
   const [title, setTitle] = useState("");
@@ -51,7 +53,9 @@ export default function AddOpportunityModal({
     setSaving(true);
     setError(null);
     try {
-      onCreated(await importFromSamLink(samUrl.trim()));
+      const res = await importFromSamLink(samUrl.trim());
+      if (res.warning) toast(res.warning); // e.g. its deadline has passed: added, but worth knowing
+      onCreated(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't import that notice. Please try again.");
       setSaving(false);

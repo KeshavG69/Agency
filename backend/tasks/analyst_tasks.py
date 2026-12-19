@@ -52,6 +52,12 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
                 verdict = analyze_opportunity({**opp, "company_evidence": evidence})
     except Exception as exc:  # transient LLM / network errors -> retry
         logger.warning("Analyst failed for %s: %s", opp.get("id"), exc)
+        from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
+
+        if out_of_credits(exc):  # retrying burns nothing but time: a person has to add credits
+            if opp.get("id") and opp.get("organization_id"):
+                crm.set_ingesting(opp["id"], opp["organization_id"], False, error=OUT_OF_CREDITS)
+            return {"id": opp.get("id"), "skipped": "out of AI credits"}
         if self.request.retries >= self.max_retries:
             # apply_verdict (which clears the ingest flag) will never run — clear it here so a
             # manual opp whose analysis permanently failed exits "Ingesting". No-op for the rest

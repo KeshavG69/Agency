@@ -65,6 +65,19 @@ _log = _logging.getLogger(__name__)
 _BACKOFF = (2.0, 5.0)
 
 
+class RunFailed(RuntimeError):
+    """The agent's run itself failed (provider error, no credits): its text is the error."""
+
+
+def _checked(result):  # noqa: ANN001, ANN202
+    """The run's content, or RunFailed when the agent library reports the run as failed (it
+    returns failures as a normal reply whose text is the error message)."""
+    status = getattr(result, "status", None)
+    if str(getattr(status, "value", status) or "").upper() == "ERROR":
+        raise RunFailed(str(getattr(result, "content", "") or "the model run failed")[:500])
+    return result.content
+
+
 def run_structured(
     build_agent: Callable[[], object], message: str, model_cls: Type[T], *,
     label: str, max_attempts: int = 3,
@@ -74,9 +87,13 @@ def run_structured(
     for attempt in range(1, max_attempts + 1):
         try:
             result = build_agent().run(message)
-            return coerce_output(result.content, model_cls)
+            return coerce_output(_checked(result), model_cls)
         except Exception as exc:  # noqa: BLE001 — raised OR unparseable: both are retryable
             last = exc
+            from utils.ai_errors import out_of_credits
+
+            if out_of_credits(exc):  # no retry fixes this: stop now, with the real reason
+                raise
             _log.warning("%s: unusable output (attempt %d/%d): %s",
                          label, attempt, max_attempts, str(exc)[:200])
             if attempt < max_attempts:
@@ -93,9 +110,13 @@ async def arun_structured(
     for attempt in range(1, max_attempts + 1):
         try:
             result = await build_agent().arun(message)  # type: ignore[attr-defined]
-            return coerce_output(result.content, model_cls)
+            return coerce_output(_checked(result), model_cls)
         except Exception as exc:  # noqa: BLE001
             last = exc
+            from utils.ai_errors import out_of_credits
+
+            if out_of_credits(exc):
+                raise
             _log.warning("%s: unusable output (attempt %d/%d): %s",
                          label, attempt, max_attempts, str(exc)[:200])
             if attempt < max_attempts:

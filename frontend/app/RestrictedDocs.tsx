@@ -81,6 +81,17 @@ function RequestCard({ opp, r }: { opp: Opportunity; r: RestrictedDocuments }) {
             </ul>
           )}
         </div>
+        {(r.new_documents?.length ?? 0) > 0 && (
+          <div className="req-warn">
+            Since your request, the notice also lists:
+            <ul className="req-gaps">
+              {r.new_documents!.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+            Add them to the message and create a new draft, or ask for them in a follow-up.
+          </div>
+        )}
         {r.who_may_request && <p className="req-muted">Who can request them: {r.who_may_request}.</p>}
         <label className="req-field">
           <span>To</span>

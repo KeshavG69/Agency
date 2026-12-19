@@ -265,6 +265,14 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
                         {"gen_status": FAILED, "gen_error": str(exc)})
         return {"item_id": item_id, "status": FAILED}
     except Exception as exc:  # noqa: BLE001
+        from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
+
+        if out_of_credits(exc):  # a retry can't fix this either; a person has to add credits
+            logger.warning("Proposal: out of AI credits writing %s", item.get("title"))
+            say("ai", OUT_OF_CREDITS)
+            store.edit_item(organization_id, opportunity_id, item_id,
+                            {"gen_status": FAILED, "gen_error": OUT_OF_CREDITS})
+            return {"item_id": item_id, "status": FAILED}
         if self.request.retries < self.max_retries:
             say("step", "That attempt didn't work, so I'm trying again")
             raise self.retry(exc=exc)
@@ -544,7 +552,9 @@ def answer_task(self, opportunity_id: str, organization_id: str, item_id: str, q
         if self.request.retries < self.max_retries:
             raise self.retry(exc=exc)
         logger.exception("Writer chat: couldn't answer on %s", item_id)
-        say("ai", "Sorry, I couldn't answer that just now. Please ask again.")
+        from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
+
+        say("ai", OUT_OF_CREDITS if out_of_credits(exc) else "Sorry, I couldn't answer that just now. Please ask again.")
         return {"item_id": item_id, "answered": False}
     finally:
         store.edit_item(organization_id, opportunity_id, item_id, {"chat_status": None})

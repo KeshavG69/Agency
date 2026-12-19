@@ -416,6 +416,12 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
         tool_call_limit=80,
     )
     result = agent.run(brief)
+    # The agent library returns a failed run (out of credits, a provider error) as a normal reply
+    # with the error as its text. A file built before the failure is half-finished: never save it.
+    from agno.run.base import RunStatus
+
+    if getattr(result, "status", None) == RunStatus.error:
+        raise RuntimeError(f"The writer's run failed: {str(result.content or '')[:500]}")
     text = str(result.content or "")
     m = re.search(r"\{.*\}", text, re.S)
     try:

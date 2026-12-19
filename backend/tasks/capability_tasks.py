@@ -41,6 +41,12 @@ def build_capability_task(self, opportunity_id: str, organization_id: str,
     try:
         areas, contacts, stats = build_matrix(organization_id, opp, source, company, employee_email)
     except Exception as exc:  # noqa: BLE001
+        from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
+
+        if out_of_credits(exc):
+            logger.warning("Capability build: out of AI credits for %s", opportunity_id)
+            store.mark_failed(organization_id, opportunity_id, OUT_OF_CREDITS)
+            return {"opportunity_id": opportunity_id, "status": "failed"}
         if self.request.retries < self.max_retries:
             raise self.retry(exc=exc)
         logger.exception("Capability build failed for %s", opportunity_id)

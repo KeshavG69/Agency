@@ -762,8 +762,50 @@ def _agency_path(org_id: str | None) -> str | None:
         return None
 
 
+class NotBiddable(Exception):
+    """The notice exists but there is nothing to bid on (an award, a cancellation…). The message
+    is written for the person who pasted the link."""
+
+
+def _money(v) -> str:  # noqa: ANN001
+    try:
+        return f"${float(v):,.0f}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _biddability(raw: dict) -> tuple[str | None, str | None]:
+    """(why it can't be bid on, a warning worth showing) for one public notice record."""
+    d = raw.get("data2") or {}
+    kind = d.get("type")
+    award = d.get("award") or {}
+    if kind == "a":
+        who = ((award.get("awardee") or {}).get("name") or "").strip()
+        bits = ", ".join(b for b in (_money(award.get("amount")), _clean_date(award.get("date"))) if b)
+        return (f"This notice announces an award{' to ' + who if who else ''}"
+                f"{' (' + bits + ')' if bits else ''}, not an open bid. Nothing to bid on here."), None
+    if kind == "u":
+        return ("This notice is a justification: it explains why a contract went to a company without "
+                "full competition. It isn't an open bid."), None
+    if kind == "g":
+        return "This notice is a sale of government property, not a contract to bid on.", None
+    if raw.get("cancelled"):
+        return "This notice was cancelled by the agency, so there is nothing to bid on.", None
+    if raw.get("deleted"):
+        return "This notice was removed from SAM.gov.", None
+    if raw.get("archived"):
+        return "This notice is archived (closed) on SAM.gov, so it can't be bid on any more.", None
+    due = _clean_date(((d.get("solicitation") or {}).get("deadlines") or {}).get("response"))
+    if due and due < _utc_today().isoformat():
+        return None, f"Its response deadline ({due}) has already passed: added for reference."
+    if kind == "s":
+        return None, "This is a special notice (for example an industry day), not a solicitation yet."
+    return None, None
+
+
 def public_opportunity(notice_id: str) -> Opportunity | None:
-    """One notice as our Opportunity, from SAM.gov's public notice page. None if not found."""
+    """One notice as our Opportunity, from SAM.gov's public notice page. None if not found.
+    Raises NotBiddable for an award, justification, sale, or a cancelled/archived notice."""
     try:
         r = httpx.get(_SGS_DETAIL_URL.format(nid=notice_id), headers=_SGS_HEADERS, timeout=_SGS_TIMEOUT)
         if r.status_code == 404:
@@ -776,6 +818,9 @@ def public_opportunity(notice_id: str) -> Opportunity | None:
     d = raw.get("data2") or {}
     if not d.get("title"):
         return None
+    blocked, warning = _biddability(raw)
+    if blocked:
+        raise NotBiddable(blocked)
     sol = d.get("solicitation") or {}
     naics = ((d.get("naics") or [{}])[0].get("code") or [None])[0]
     pocs = d.get("pointOfContact") or []
@@ -801,6 +846,6 @@ def public_opportunity(notice_id: str) -> Opportunity | None:
         poc_email=poc.get("email"),
         link=f"https://sam.gov/opp/{notice_id}/view",
         source="sam.gov",
-        extra={"via": "pasted-link", "set_aside_code": set_aside,
+        extra={"via": "pasted-link", "set_aside_code": set_aside, "import_warning": warning,
                "response_deadline_full": (sol.get("deadlines") or {}).get("response")},
     )
