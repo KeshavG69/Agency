@@ -99,11 +99,16 @@ class RequirementsStore:
     def save_outline(self, organization_id: str, opportunity_id: str, outline: ProposalOutline,
                      files: dict, source_text: str = "") -> Optional[dict]:
         """Store a fresh reading, carrying a person's work across to the items that remain."""
+        from utils.requirement_match import pair
+
         old = self.get(organization_id, opportunity_id) or {}
-        by_title = {_key(i.get("title")): i for i in old.get("items") or []}
+        old_items = old.get("items") or []
+        # Exact titles first, then Jev for the ones worded differently this time.
+        pairs = pair([it.model_dump() for it in outline.items], old_items)
+        taken = {id(o) for o in pairs.values()}
         items = []
-        for it in outline.items:
-            prev = by_title.pop(_key(it.title), None) or {}
+        for n, it in enumerate(outline.items):
+            prev = pairs.get(n) or {}
             item = _new_item(**it.model_dump())
             for keep in ("id", "done", "note", "files", "gaps", "gen_status"):
                 if keep in prev:
@@ -111,7 +116,7 @@ class RequirementsStore:
             items.append(item)
         # What a person added stays. What they ticked or attached but the new reading no longer
         # lists stays too, flagged, so it can't vanish without anyone noticing.
-        for leftover in by_title.values():
+        for leftover in (o for o in old_items if id(o) not in taken):
             if leftover.get("added_by_person"):
                 items.append(leftover)
             elif leftover.get("done") or leftover.get("files"):

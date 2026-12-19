@@ -42,6 +42,14 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
     crm = get_crm_store()
     try:
         verdict = analyze_opportunity(opp)
+        # A No-Bid on a "blocker" the company's own files answer (a clearance its proposals state)
+        # is a wrong No-Bid: check them, and if they settle it, judge once more with that fact.
+        if verdict.bid_decision == "No-Bid" and opp.get("organization_id"):
+            from agent.blocker_check import disproved_blockers
+
+            evidence = disproved_blockers(str(opp["organization_id"]), verdict)
+            if evidence:
+                verdict = analyze_opportunity({**opp, "company_evidence": evidence})
     except Exception as exc:  # transient LLM / network errors -> retry
         logger.warning("Analyst failed for %s: %s", opp.get("id"), exc)
         if self.request.retries >= self.max_retries:

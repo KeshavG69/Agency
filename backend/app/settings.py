@@ -167,6 +167,9 @@ class Settings(BaseSettings):
     # in the company's format or fills the government's form, self-checks); "classic" = the older
     # proposal_writer pipeline. Switch back with WRITER_ENGINE=classic if the skill writer misbehaves.
     WRITER_ENGINE: str = "skill"
+    # Jev (TypeSafe) via OpenRouter: a cheap decision model (probabilities, no prose) used to match
+    # re-read checklist items and to check the Analyst's "blockers" against the company's files.
+    JEV_MODEL: str = "typesafe/jev-1.14"
     # Rating the company against a solicitation (agent/capability_agent.py): an agent per area
     # researches the library (searches, reads whole proposals) and picks the proof. DeepSeek
     # V4.1 Flash, the user's call (2026-12-10; $0.045/$0.25 per million tokens, 1M context,

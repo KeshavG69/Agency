@@ -165,6 +165,9 @@ def _format_opportunity(opp: dict, today: str) -> str:
     if extra:
         lines.append(f"- additional notes: {extra}")
     lines += _vehicle_notes(opp)
+    if opp.get("company_evidence"):
+        lines += ["", "VERIFIED FROM THE COMPANY'S OWN DOCUMENTS (these are facts about the company: never "
+                  "treat them as missing or as a disqualifier):", opp["company_evidence"]]
     return "\n".join(lines) + document_context(opp)
 
 
