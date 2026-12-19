@@ -21,7 +21,7 @@ from client.llm_client import get_chat_llm_agno
 from models.verdict import AnalystVerdict
 from utils.agno_tools import create_exa_web_search_tool, create_reasoning_tool
 from utils.doc_parse import document_context
-from utils.structured import coerce_output
+from utils.structured import _checked, coerce_output
 from utils.dates import date_context, utc_today
 
 logger = logging.getLogger(__name__)
@@ -210,9 +210,13 @@ def analyze_opportunity(
     for attempt in range(1, max_attempts + 1):
         result = build_analyst_agent(organization_id).run(message)
         try:
-            return coerce_output(result.content, AnalystVerdict)
+            return coerce_output(_checked(result), AnalystVerdict)
         except Exception as e:  # empty content / invalid JSON -> retry the run
             last_err = e
+            from utils.ai_errors import out_of_credits
+
+            if out_of_credits(e):  # retrying can't add credits: stop with the real reason
+                raise
             logger.warning(
                 "Analyst output unparseable (attempt %d/%d) for %s: %s",
                 attempt, max_attempts, opp.get("id"), e,

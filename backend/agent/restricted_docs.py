@@ -172,6 +172,16 @@ def check_opportunity(opportunity_id: str, organization_id: str) -> dict | None:
         if locked:  # SAM itself marks these as controlled: no reading needed to know
             reading = reading or RestrictedReading(restricted=True, quote="")
             reading.documents = list(dict.fromkeys([*reading.documents, *locked]))
+        existing = opp.get("restricted_documents") or {}
+        if existing.get("status") and existing["status"] != "drafted":
+            # A person has acted on this request (Outlook draft made, maybe sent): it is theirs.
+            # Never rewrite or delete it; only say if the notice now lists documents they didn't ask for.
+            asked = {_norm(d) for d in existing.get("documents") or []}
+            more = [d for d in (reading.documents if reading else []) if _norm(d) not in asked]
+            if more != (existing.get("new_documents") or []):
+                existing = {**existing, "new_documents": more}
+                crm.set_restricted_documents(opportunity_id, organization_id, existing)
+            return existing
         if not reading:
             crm.set_restricted_documents(opportunity_id, organization_id, None)
             return None

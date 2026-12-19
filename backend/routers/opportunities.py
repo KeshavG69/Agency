@@ -46,7 +46,7 @@ class SamLink(BaseModel):
 def import_from_sam_link(body: SamLink, current_user: dict = Depends(get_current_user)) -> dict:
     """Add an opportunity by pasting its SAM.gov link: the notice's details now, then its files,
     page text and the Analyst's verdict in the background (it shows under Ingesting meanwhile)."""
-    from utils.sam_gov import notice_id_from_url, public_opportunity
+    from utils.sam_gov import NotBiddable, notice_id_from_url, public_opportunity
 
     notice_id = notice_id_from_url(body.url)
     if not notice_id:
@@ -55,6 +55,8 @@ def import_from_sam_link(body: SamLink, current_user: dict = Depends(get_current
             "page, for example https://sam.gov/opp/…/view."))
     try:
         opp = public_opportunity(notice_id)
+    except NotBiddable as exc:  # our own sentence: an award, a cancellation… nothing to import
+        raise HTTPException(status_code=422, detail=str(exc))
     except Exception:  # noqa: BLE001 — the real error is logged in public_opportunity
         raise HTTPException(status_code=502, detail="SAM.gov didn't respond. Try again in a minute.")
     if opp is None:
@@ -68,7 +70,7 @@ def import_from_sam_link(body: SamLink, current_user: dict = Depends(get_current
 
     import_from_link.delay(opportunity_id, organization_id)
     return {"opportunity_id": opportunity_id, "created": action == "created", "title": opp.title,
-            "processing": True}
+            "processing": True, "warning": (opp.extra or {}).get("import_warning")}
 
 
 @router.post("/manual")
@@ -467,8 +469,11 @@ def draft_restricted_request(opportunity_id: str, body: RestrictedRequest,
     except Exception as exc:  # noqa: BLE001
         logger.error("Restricted-documents draft failed for %s: %s", opportunity_id, exc, exc_info=True)
         raise HTTPException(status_code=502, detail="Outlook couldn't create the draft. Please try again.")
-    request = {**(opp.get("restricted_documents") or {}), "request_to": to[0], "subject": body.subject,
-               "body": text, "status": "draft_created"}
+    prior = opp.get("restricted_documents") or {}
+    # A fresh draft covers what the notice lists now: newly listed documents count as requested.
+    documents = list(dict.fromkeys([*(prior.get("documents") or []), *(prior.get("new_documents") or [])]))
+    request = {**prior, "documents": documents, "new_documents": [], "request_to": to[0],
+               "subject": body.subject, "body": text, "status": "draft_created"}
     crm.set_restricted_documents(opportunity_id, org, request)
     return {"created": True, "web_link": draft.get("web_link")}
 

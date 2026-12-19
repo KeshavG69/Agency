@@ -218,6 +218,8 @@ export type RestrictedDocuments = {
   who_may_request?: string | null;
   quote?: string;
   status: "drafted" | "draft_created";
+  // Listed by the notice after the person's request (an amendment): not in their email yet.
+  new_documents?: string[];
 };
 
 export async function checkRestrictedDocuments(id: string): Promise<{ restricted_documents: RestrictedDocuments | null }> {
@@ -397,7 +399,7 @@ export interface ManualOpportunityResult {
 
 // Add an opportunity from its SAM.gov link: the backend reads the notice, then pulls its files,
 // page text and the Analyst's verdict in the background (it shows under Ingesting meanwhile).
-export async function importFromSamLink(url: string): Promise<ManualOpportunityResult & { title?: string }> {
+export async function importFromSamLink(url: string): Promise<ManualOpportunityResult & { title?: string; warning?: string | null }> {
   try {
     const { data } = await apiClient.post("/api/opportunities/from-sam", { url });
     return { files: 0, ...data };
