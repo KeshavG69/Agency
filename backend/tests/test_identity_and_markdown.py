@@ -77,3 +77,10 @@ def test_assumptions_about_the_draft_move_to_the_reviewer():
     assert doc.assumptions == ["The Government provides workstations in Elizabeth City, North Carolina.",
                                "The staff work 0800 to 1700 Eastern Time, Monday through Friday."]
     assert len(doc.choices) == 2
+
+
+def test_filename_keeps_accented_letters_readable():
+    from tasks.proposal_tasks import _filename
+
+    assert _filename("Key Personnel Résumés") == "Key Personnel Resumes.docx"
+    assert _filename("Proposal Cross-Reference / Compliance Matrix") == "Proposal Cross-Reference Compliance Matrix.docx"

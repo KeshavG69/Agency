@@ -23,7 +23,11 @@ def writable(row: dict) -> list[dict]:
 
 
 def _filename(title: str) -> str:
-    clean = re.sub(r"[^A-Za-z0-9 ._()-]+", " ", title)
+    # Accents become their plain letter (Résumés -> Resumes) before anything unsafe is dropped.
+    import unicodedata
+
+    plain = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode()
+    clean = re.sub(r"[^A-Za-z0-9 ._()-]+", " ", plain)
     return (" ".join(clean.split())[:80] or "document") + ".docx"
 
 
