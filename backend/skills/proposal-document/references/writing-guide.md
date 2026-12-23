@@ -27,7 +27,62 @@
 - **Uses the pages.** 85–95% of the page limit, measured on the pages that count. Below 85%
   the volume reads thin and leaves points behind: add depth before you finish.
 
-## Three kinds of statement, three rules
+## Innovation to Drive Outcomes (innovation, targets and value)
+
+Every bidder promises one service desk, change control, training and career ladders. Doing the
+ordinary well earns "acceptable"; these three earn the higher rating. They apply to technical,
+management and solution documents (white papers, solution briefs), not to forms, résumés or past
+performance volumes, and always inside the page limit and what the solicitation allows.
+
+**Innovation: two to four ideas that remove work, not a list of technologies.**
+- Start from the customer's worst problems, in their own words and examples, and ask what would
+  make each one stop happening, or take a tenth of the effort.
+- For each idea give: the problem it ends, how it works step by step, what the government sees,
+  when it is live, how it is tested and approved before use, and what still works if it fails.
+- Say what is different from the usual approach. If any competent bidder would write the same
+  paragraph, it is not the innovation: go deeper or drop it.
+- Use the company's own tools and methods where the library has them, at the maturity the library
+  shows. A tool the company has only proposed or piloted is never described as fielded, and an
+  accreditation it doesn't hold is never implied. A new idea is written as what the company will do.
+- Lead with the strongest one in the opening section, not in a chapter at the end.
+- **Show them together in one exhibit titled "Innovation to Drive Outcomes"**: a table with one
+  row per innovation and the columns Innovation, Customer problem it ends, Outcome and target,
+  Time or cost it removes. It is the company's name for this part of every bid, so use those
+  exact words as the exhibit title (and as a slide title in a deck). Place it where the
+  solicitation's own structure allows: inside the benefits or approach section it requires, never
+  as a new heading that breaks a prescribed order. In a document with a tight page limit keep it
+  compact (short phrases, four rows at most).
+
+**Targets: every benefit has a measure.** "Speeds restoration" scores nothing. For each main
+benefit give what is measured, the target, by when, and how it will be measured.
+- Take thresholds from the solicitation first, then from the company's past proposals and results.
+- Otherwise propose a target the described method can plausibly reach and call it a target.
+- **A target is a number, now.** "To be set at phase-in", "baselines agreed with the Government"
+  and "targets proposed later" are not targets: an evaluator scores them as nothing, and they are
+  the commonest reason a good approach is rated weak on value. When the starting point is
+  unknown, make the target RELATIVE, which needs no baseline: "cut the cyber backlog by 30% within
+  six months, against the baseline measured in the first 30 days", "first leadership status
+  within 15 minutes of declaring a major incident", "100% of changes carry an approved record".
+  Only the baseline waits for the government's data; the number is on the page.
+- Never state a baseline, a current performance level or an industry average that no source gives.
+- Every row of the "Innovation to Drive Outcomes" exhibit and every row of a measures table
+  carries its number. A row you cannot put a number on is an approach, not an outcome: move it
+  to the prose or give it one.
+- List every target you proposed yourself under `to_verify`, with the reasoning behind it, so the
+  company can accept or change it before it becomes a promise.
+
+**Value: show the arithmetic.** Say where time or cost comes out (duplicate roles, manual steps,
+rework, downtime, training) and what each removes. When you put a figure on it, show the working
+from solicitation numbers and assumptions labelled as assumptions ("for illustration, 2,000
+machines at 45 minutes each is 1,500 labor-hours; …"). No dollar saving without a price basis,
+and never a total price of your own: that stays a fill-in.
+
+**Answer the doubt an evaluator will have.** Ask what makes this company a risk for this job
+(size against the staffing asked for, no local presence, a new system) and answer it plainly
+with a mechanism. If the answer depends on something the company must decide, such as a teaming
+partner, say how it will work without naming or implying a partner, and put it in `gaps`.
+
+## Four kinds of statement, four rules
 
 1. **Approach (what the company WILL do)**: write it freely and confidently, in depth. Build it
    from the solicitation, from how the company's past proposals describe its methods, and from
@@ -52,6 +107,16 @@
    but aren't sure of: write them as the newest source says, and list them under `to_verify`
    in the JSON summary. Never put `[CHECK…]` or doubts in the text. Never leave a requirement
    unanswered because a detail is missing.
+
+4. **Attestations: statements only the company can make.** That no conflict of interest exists,
+   that contracts were reviewed, that no inside information is held, that a person checked the
+   document, that a form was completed or sent, that a registration, assessment or certification
+   is current, that a partner has agreed. A false one can disqualify the offer, and past proposals
+   don't prove it for this bid. Never write one as done or true. Where the document must carry it,
+   write the statement as a fill-in to confirm (`[Insert after company review: "Nexagen has
+   identified no …" or the disclosure]`), or as an unticked box beside the named signer. You may
+   freely write the PROCESS (how conflicts are screened and reported from now on). List each one
+   first in `gaps`.
 
 ## Choosing references (experience and past performance)
 

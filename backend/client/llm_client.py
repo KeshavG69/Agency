@@ -29,6 +29,73 @@ init_langfuse()
 
 from app.settings import DEFAULT_TEXT_MODEL as _DEFAULT_MODEL  # noqa: E402
 
+# Put this in a system prompt after the part every request of a job shares (for a bid's writers:
+# the solicitation and the master plan). Claude then saves that part as its own cache entry, and
+# the next writer reads it at a tenth of the price. Measured without it: a second writer with the
+# same 25,000-token prompt and a different brief read 0 tokens from the cache; with it, 25,227.
+# The end-of-request cache point alone never helps a second writer, since it is saved after the
+# first writer's own brief. For every other model the marker is simply removed.
+CACHE_BREAK = "\n[[shared-above]]\n"
+
+
+# ---- what a piece of work cost ---------------------------------------------------------------
+# OpenRouter returns the exact charge with every reply. A meter adds up the replies made on its
+# thread while it is open, so one document's cost (the writer and anything it called) is known
+# as dollars, not estimated from token counts. Work handed to another thread is not counted.
+
+_meters = threading.local()
+
+
+class cost_meter:
+    """`with cost_meter() as m:` then m.usage = {"cost", "calls", "input", "cache_read", "output"}."""
+
+    def __enter__(self) -> "cost_meter":
+        self.usage = {"cost": 0.0, "calls": 0, "input": 0, "cache_read": 0, "output": 0}
+        if not hasattr(_meters, "open"):
+            _meters.open = []
+        _meters.open.append(self.usage)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        _meters.open.remove(self.usage)
+        self.usage["cost"] = round(self.usage["cost"], 4)
+
+
+def _count(metrics) -> None:
+    for usage in getattr(_meters, "open", None) or []:
+        usage["cost"] += float(getattr(metrics, "cost", None) or 0)
+        usage["calls"] += 1
+        usage["input"] += int(getattr(metrics, "input_tokens", 0) or 0)
+        usage["cache_read"] += int(getattr(metrics, "cache_read_tokens", 0) or 0)
+        usage["output"] += int(getattr(metrics, "output_tokens", 0) or 0)
+
+
+class _Chat(OpenAIChat):
+    """OpenAIChat that turns CACHE_BREAK in a system prompt into a cache point (Claude only)."""
+
+    cache_prefix: bool = False
+
+    def _get_metrics(self, response_usage, *args, **kwargs):
+        metrics = super()._get_metrics(response_usage, *args, **kwargs)
+        try:
+            _count(metrics)
+        except Exception:  # noqa: BLE001 — counting must never break a model call
+            pass
+        return metrics
+
+    def _format_message(self, message, *args, **kwargs):
+        out = super()._format_message(message, *args, **kwargs)
+        content = out.get("content")
+        if out.get("role") in ("system", "developer") and isinstance(content, str) and CACHE_BREAK in content:
+            shared, rest = content.split(CACHE_BREAK, 1)
+            rest = rest.replace(CACHE_BREAK, "\n")
+            if self.cache_prefix:
+                out["content"] = [{"type": "text", "text": shared, "cache_control": {"type": "ephemeral"}},
+                                  {"type": "text", "text": "\n" + rest}]
+            else:
+                out["content"] = f"{shared}\n{rest}"
+        return out
+
 
 class LLMClient:
     """Thread-safe, cached LLM/embeddings client."""
@@ -90,16 +157,29 @@ class LLMClient:
         # has its own thinking switch (see settings.llm_extra_body).
         if reasoning_effort and not settings.llm_is_self_hosted:
             extra_body["reasoning"] = {"effort": reasoning_effort}
+        # Prompt caching. An agent resends everything so far on every step (for a writer: the
+        # whole solicitation and plan, dozens of times per document), and that repeated input was
+        # most of a document's cost. Claude caches only when asked: this one field has OpenRouter
+        # mark the end of each request as a cache point, so the next step re-reads the earlier
+        # text at a tenth of the price. Other providers cache on their own or ignore it, and a
+        # self-hosted server would reject an unknown field, so it is sent for Claude only.
+        claude = model.startswith("anthropic/") and not settings.llm_is_self_hosted
+        if claude:
+            extra_body["cache_control"] = {"type": "ephemeral"}
+        elif settings.OPENROUTER_PROVIDER and not settings.llm_is_self_hosted:
+            # One named host, and a refusal rather than a quiet switch to another if it is down.
+            extra_body["provider"] = {"order": [settings.OPENROUTER_PROVIDER], "allow_fallbacks": False}
         key = f"{model}:{base_url}:{max_tokens}:{temperature}:{extra_body}:{timeout}"
         with self._lock:
             if key not in self._agno_cache:
-                self._agno_cache[key] = OpenAIChat(
+                self._agno_cache[key] = _Chat(
                     id=model, api_key=api_key, base_url=base_url,
                     max_tokens=max_tokens, temperature=temperature, timeout=timeout,
                     # Carries chat_template_kwargs.enable_thinking to a self-hosted server;
                     # empty (and therefore absent) for a hosted provider.
                     extra_body=extra_body or None,
                 )
+                self._agno_cache[key].cache_prefix = claude
             return self._agno_cache[key]
 
     def get_embeddings(self) -> OpenAIEmbeddings:

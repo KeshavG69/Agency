@@ -32,7 +32,10 @@ def read_contract_task(self, contract_id: str, organization_id: str) -> dict:
             store.set_reading(contract_id, organization_id, "failed",
                               message="The bid's files have no readable text.")
             return {"contract_id": contract_id, "status": "failed"}
-        reading, verified = read_contract(contract.get("title") or "this contract", files.text)
+        from app.settings import settings
+
+        reading, verified = read_contract(contract.get("title") or "this contract",
+                                          files.fitted(settings.REQUIREMENTS_READ_CHARS))
     except Exception as exc:  # noqa: BLE001 — a dropped connection is worth a retry
         if self.request.retries < self.max_retries:
             logger.warning("Contract read failed for %s, retrying: %s", contract_id, exc)

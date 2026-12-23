@@ -39,6 +39,13 @@ class RequirementItem(BaseModel):
     source_ref: Optional[str] = Field(None, description="Where it is asked for, e.g. 'L.3', 'Section M.4', 'Item 5'")
     quote: str = Field("", description="The exact words asking for it, copied from the document")
     verified: bool = True  # set by the proof gate, never by the model
+    # Set by the whole-package builder (agent/phase_plan.py), never by the Requirements agent: the
+    # round this item belongs to. An item with no phase, or due_now True, is due with this offer.
+    phase: Optional[str] = None
+    phase_order: Optional[int] = None
+    due_now: bool = True
+    output: Optional[str] = None            # "slides" for a deck; otherwise a Word document
+    needs_restricted: bool = False          # can't be finished from the public files alone
 
 
 class PassFailRule(BaseModel):

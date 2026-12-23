@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import sys
 import tempfile
 import zipfile
@@ -34,7 +35,7 @@ from agno.tools.function import ToolResult
 from agent.company_profile import company_context
 from agent.standards_reviewer import web_search_tool
 from app.settings import settings
-from client.llm_client import get_chat_llm_agno
+from client.llm_client import CACHE_BREAK, get_chat_llm_agno
 from utils.library_tools import library_tools
 
 logger = logging.getLogger(__name__)
@@ -47,13 +48,34 @@ _VIEW_PAGES = 6       # pages shown per look; each page is an image the model re
 _VIEW_DPI = 70        # enough to read the layout and most text, small enough to send
 
 
+# LibreOffice is the heavy step of a write (hundreds of MB each, and it once filled the server's
+# process limit). Many writers may run at once, since they mostly wait on the model; only this
+# many page conversions run at the same moment in one process, and the rest wait their turn.
+_RENDER_GATE = threading.BoundedSemaphore(2)
+
+
+def _to_pdf(command: list[str], **kwargs):
+    """Run one LibreOffice conversion. Each run gets its own profile folder: two LibreOffice
+    processes sharing the default profile race at start-up and one silently writes nothing,
+    which lost a document's pages whenever two conversions began together."""
+    import shutil
+    import tempfile
+
+    profile = tempfile.mkdtemp(prefix="lo_profile_")
+    try:
+        with _RENDER_GATE:
+            return subprocess.run([command[0], f"-env:UserInstallation=file://{profile}", *command[1:]], **kwargs)
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
 def _as_pdf(path: Path) -> Path:
     """The file as a PDF (LibreOffice for Word/PowerPoint/Excel; a PDF is used as it is)."""
     if path.suffix.lower() == ".pdf":
         return path
     out = path.parent / "_pdf"
     out.mkdir(exist_ok=True)
-    subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(out), str(path)],
+    _to_pdf(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(out), str(path)],
                    capture_output=True, timeout=120)
     return out / path.with_suffix(".pdf").name
 
@@ -97,13 +119,15 @@ def _layout(path: Path) -> dict:
     try:
         out = path.parent / "_pages"
         out.mkdir(exist_ok=True)
-        subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(out), str(path)],
+        _to_pdf(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(out), str(path)],
                        capture_output=True, timeout=120)
         pdf = out / path.with_suffix(".pdf").name
         import pdfplumber
-        from docx import Document
         with pdfplumber.open(pdf) as d:
             texts = [" ".join((pg.extract_text() or "").split()) for pg in d.pages]
+        if path.suffix.lower() != ".docx":  # a deck: one page per slide, no Word headings
+            return {"pages": len(texts)}
+        from docx import Document
         headings = [" ".join(par.text.split()) for par in Document(path).paragraphs
                     if par.style.name.lower().startswith(("heading", "title")) and par.text.strip()]
         where, start = {}, 0
@@ -119,7 +143,12 @@ def _layout(path: Path) -> dict:
         return {}
 
 
-def document_tools(organization_id: str, employee_email: str | None, workdir: Path, on_call=None):
+def document_tools(organization_id: str, employee_email: str | None, workdir: Path, on_call=None,
+                   output: str = "output.docx", max_looks: int | None = None):
+    """`max_looks` caps how many times the writer may look at its own pages. Looking, fixing and
+    looking again is most of a document's time; a draft for a round that isn't due yet gets one
+    check (two looks cover twelve pages), not a polish."""
+    looks = {"n": 0}
     from client.library_store import UPLOAD, get_library_store
     from utils.file_store import download
 
@@ -179,16 +208,20 @@ def document_tools(organization_id: str, employee_email: str | None, workdir: Pa
                           images=images)
 
     def view_my_document(pages: str = "1-6") -> ToolResult | str:
-        """LOOK at pages of the output.docx you last built, as images: check the cover, logo,
-        figures (is the text readable?), tables breaking across pages, spacing and anything
-        that looks wrong. `pages` like "1-4"; at most 6 pages per look."""
-        out = workdir / "output.docx"
+        """LOOK at pages (or slides) of the file you last built, as images: check the cover, logo,
+        figures (is the text readable?), tables breaking across pages, text running off a slide,
+        spacing and anything that looks wrong. `pages` like "1-4"; at most 6 per look."""
+        out = workdir / output
         if not out.exists():
-            return "Build output.docx with run_python first."
+            return f"Build {output} with run_python first."
+        if max_looks is not None and looks["n"] >= max_looks:
+            return ("You have had your check of this draft. Make the fixes you already know of in one "
+                    "final build, then finish: this round is not due yet and a person will polish it.")
+        looks["n"] += 1
         if on_call:
             on_call("view", f"own draft p{pages}", None)
         try:
-            pdf = workdir / "_pages" / "output.pdf"
+            pdf = workdir / "_pages" / Path(output).with_suffix(".pdf").name
             if not pdf.exists() or pdf.stat().st_mtime < out.stat().st_mtime:
                 _layout(out)
             images, shown, total = _page_images(pdf, pages)
@@ -238,10 +271,11 @@ def document_tools(organization_id: str, employee_email: str | None, workdir: Pa
             return "Couldn't read that file's images."
 
     def run_python(code: str) -> str:
-        """Run a python-docx script in the working directory. It must save `output.docx`.
-        Returns the script's output or error, the built file's page count, and the physical
-        page (1 = first sheet, cover included) each heading lands on. Run the WHOLE
-        build script each time (nothing is kept between runs except files on disk)."""
+        """Run a python-docx (or python-pptx, for a deck) script in the working directory. It must
+        save the output file your brief names (`output.docx` unless it says otherwise).
+        Returns the script's output or error, the built file's page (or slide) count, and for a
+        Word file the physical page (1 = first sheet, cover included) each heading lands on. Run
+        the WHOLE build script each time (nothing is kept between runs except files on disk)."""
         script = workdir / "build.py"
         script.write_text(code)
         runs = len(list(workdir.glob("build_*.py"))) + 1
@@ -258,9 +292,9 @@ def document_tools(organization_id: str, employee_email: str | None, workdir: Pa
                                timeout=_RUN_TIMEOUT, env=env)
         except subprocess.TimeoutExpired:
             return f"Timed out after {_RUN_TIMEOUT}s."
-        out = workdir / "output.docx"
+        out = workdir / output
         result = {"returncode": p.returncode, "stdout": p.stdout[-2000:], "stderr": p.stderr[-4000:],
-                  "saved": out.exists()}
+                  "saved": out.exists(), "expected_file": output}
         if p.returncode == 0 and out.exists():
             result.update(_layout(out))
         if on_call:
@@ -367,11 +401,48 @@ def bid_tools(opp: dict, workdir: Path, on_call=None):
     return [list_bid_files, open_bid_file]
 
 
+# ---- one cache for all the writers of a bid -------------------------------------------------
+
+_LEADERS: dict[str, tuple[threading.Event, float]] = {}
+_LEADERS_LOCK = threading.Lock()
+_CACHE_LIFE = 240   # seconds; Claude keeps an unread cache entry for five minutes
+_LONGEST_WAIT = 90  # a slow first step must not stall a package
+
+
+def _shared_key(*parts: str) -> str:
+    import hashlib
+
+    return hashlib.sha1("\x00".join(parts).encode()).hexdigest()
+
+
+def _head_start(key: str) -> threading.Event | None:
+    """First writer with this shared prompt: returns the event it must set at its first step.
+    Any other: waits for that event (or gives up after _LONGEST_WAIT) and returns None."""
+    import time
+
+    with _LEADERS_LOCK:
+        now = time.time()
+        for k in [k for k, (_, at) in _LEADERS.items() if now - at > 3600]:
+            del _LEADERS[k]
+        had = _LEADERS.get(key)
+        if had is None or (had[0].is_set() and now - had[1] > _CACHE_LIFE):
+            _LEADERS[key] = (threading.Event(), now)
+            return _LEADERS[key][0]
+    had[0].wait(_LONGEST_WAIT)
+    return None
+
+
 def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict, source_text: str,
                      employee_email: str | None = None, *, voice: str = "", on_search=None,
-                     workdir: Path | None = None) -> dict:
-    """Write one checklist item as a finished .docx. Returns {"docx": bytes, "summary": dict,
-    "workdir": path}."""
+                     workdir: Path | None = None, plan: str = "", phase: dict | None = None,
+                     siblings: list[str] | None = None, output: str = "output.docx") -> dict:
+    """Write one checklist item as a finished file. Returns {"docx": bytes, "summary": dict,
+    "workdir": path, "output": name} ("docx" holds the file's bytes whatever its type).
+
+    `plan` is the bid's master plan (agent/master_plan.py): the document follows it. `phase` is
+    the round this item belongs to (agent/phase_plan.py), whose rules replace the outline-wide
+    ones. `siblings` are the other documents in the package, so this one doesn't swallow them.
+    `output` is "output.pptx" for a deck."""
     workdir = workdir or Path(tempfile.mkdtemp(prefix="docwriter_"))
     workdir.mkdir(parents=True, exist_ok=True)
     company, profile = company_context(organization_id)
@@ -381,15 +452,46 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
         "You are the company's proposal writer. Use the `proposal-document` skill: read its "
         "instructions and all three references before you write, then follow them.\n\n"
         f"COMPANY (from its registration, may be incomplete; its own documents in the library may "
-        f"have more): {company}\n{profile}\n" + (f"\n{voice}" if voice else "")
-    )
-    context = (
-        f"SOLICITATION FILES:\n{source_text}\n\n"
-        f"HOW IT WILL BE SCORED: {json.dumps(outline.get('evaluation') or {})[:3000]}\n"
-        f"FORMAT RULES FOUND IN THE SOLICITATION: {json.dumps(outline.get('format_rules') or {})[:2000]}\n"
-        f"RULES THAT DISQUALIFY AN OFFER: {json.dumps([p.get('rule') for p in outline.get('pass_fail_rules') or []])[:2500]}\n"
-        f"WHAT NOT TO SUBMIT: {json.dumps(outline.get('prohibited') or [])[:1500]}"
-    )
+        f"have more): {company}\n{profile}\n"
+    )  # the same for every document of the bid: anything that differs by document goes after CACHE_BREAK
+    later = bool(phase) and not phase.get("due_now", True)
+    if phase:  # a bid in rounds: THIS round's rules, never another's
+        rules = (("THIS ROUND IS NOT DUE YET: this is a first draft a person will rework when the company is "
+                  "invited. Get the content right and complete; do not polish. Build the file once, check it "
+                  "once (you get two looks at its pages in total), fix what you saw in one more build, and "
+                  "finish. Take the company's facts from the master plan; search the library only for "
+                  "something the plan lacks.\n") if later else "") + (
+            f"THIS DOCUMENT BELONGS TO: {phase.get('name')} (due: {phase.get('due') or 'not set yet'}; "
+            f"{phase.get('reached_by') or ''})\n"
+            f"FORMAT RULES FOR THIS ROUND: {phase.get('format_rules') or 'none stated'}\n"
+            f"NOT ALLOWED IN THIS ROUND: {json.dumps(phase.get('prohibited') or [])[:1500]}\n"
+            f"ALLOWED IN THIS ROUND (though banned in another): {json.dumps(phase.get('allowed_here') or [])[:1000]}\n"
+            f"ALSO FOR THIS ROUND: {phase.get('notes') or ''}\n"
+            f"HOW IT WILL BE SCORED: {json.dumps(outline.get('factors') or outline.get('evaluation') or {})[:3000]}\n"
+            f"HOW SUBMISSIONS ARE RATED: {outline.get('rating_scale') or ''}\n"
+            f"EACH LINE AN EVALUATOR CHECKS: {json.dumps(outline.get('scored_points') or [])[:14000]}\n"
+            f"WHAT A COVER MUST CARRY: {json.dumps(outline.get('cover_requirements') or [])[:1200]}\n"
+            f"RULES ON AI-WRITTEN CONTENT: {outline.get('ai_rules') or 'none stated'}"
+        )
+    else:
+        rules = (
+            f"HOW IT WILL BE SCORED: {json.dumps(outline.get('evaluation') or {})[:3000]}\n"
+            f"FORMAT RULES FOUND IN THE SOLICITATION: {json.dumps(outline.get('format_rules') or {})[:2000]}\n"
+            f"RULES THAT DISQUALIFY AN OFFER: {json.dumps([p.get('rule') for p in outline.get('pass_fail_rules') or []])[:2500]}\n"
+            f"WHAT NOT TO SUBMIT: {json.dumps(outline.get('prohibited') or [])[:1500]}"
+        )
+    # What every document of this bid shares goes first, word for word the same: the solicitation
+    # and the master plan. The round's rules and the brief, which differ by document, come after
+    # the cache point, so the six writers of a package read the shared part from one cache.
+    context = f"SOLICITATION FILES:\n{source_text}"
+    if plan:
+        context += ("\n\nTHE BID'S MASTER PLAN. Every document in this bid is written from it, so they all agree. "
+                    "Follow it: the same innovations, targets, dates, people, contracts and company terms, in "
+                    "the same words. Use from it only what this round allows (the round's rules follow). If "
+                    "you find it wrong, don't silently differ: follow it and say so under `to_verify`.\n" + plan)
+    shared = _shared_key(settings.WRITER_MODEL, instructions, context)
+    # The company's voice is chosen per kind of document, so it sits with the round's rules.
+    context += CACHE_BREAK + (f"{voice}\n\n" if voice else "") + rules
     brief = (
         f"BID: {opp.get('title')} ({opp.get('solicitation_number') or 'no number'}), "
         f"{opp.get('agency') or 'agency not stated'}\n"
@@ -398,24 +500,47 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
         f"PAGE LIMIT: {item.get('page_limit') or 'none stated'}\n"
         f"WHERE IT IS ASKED FOR: {item.get('source_ref') or 'not stated'}\n"
         f"REQUIRED FORMAT OR TEMPLATE (as the solicitation names it): {item.get('format') or 'none named'}\n"
-        f"TODAY: {__import__('datetime').date.today():%B %-d, %Y}\n"
+        f"OUTPUT FILE: {output}" + (" (a slide deck: read `slides.md` in the skill)" if output.endswith(".pptx") else "") + "\n"
+        + (f"FILE-NAMING RULE FOR THIS ITEM: {item.get('file_name')}\n" if item.get("file_name") else "")
+        + (f"OTHER DOCUMENTS IN THIS PACKAGE, each written separately (don't put their content in "
+           f"this file; refer to them by name where useful): {'; '.join(siblings)}\n" if siblings else "")
+        + ("NOTE: this item can't be completed from the public files alone ("
+           "it depends on withheld documents, site visits or work done with the government). Write the "
+           "strongest draft the public files allow, and leave a short fill-in wherever the missing "
+           "material decides the content. Never invent workload, staffing or system figures.\n"
+           if item.get("needs_restricted") else "")
+        + f"TODAY: {__import__('datetime').date.today():%B %-d, %Y}\n"
         + (f"\nWHAT THE PERSON REVIEWING THIS TOLD YOU (treat as true, follow it):\n{notes}\n" if notes else "")
-        + "\nWrite the document and save output.docx with run_python. Then reply with the JSON summary."
+        + f"\nWrite the document and save {output} with run_python. Then reply with the JSON summary."
     )
     agent = Agent(
         name="DocumentWriter",
-        model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=128000,
+        model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=settings.WRITER_MAX_TOKENS,
                                 reasoning_effort=settings.WRITER_EFFORT, timeout=900),
         skills=Skills(loaders=[LocalSkills(str(SKILLS_DIR))]),
         tools=[*library_tools(organization_id, employee_email, on_call=on_search),
                web_search_tool(lambda q: on_search and on_search("web", q, None), limit=15),
-               *document_tools(organization_id, employee_email, workdir, on_search),
+               *document_tools(organization_id, employee_email, workdir, on_search, output,
+                               max_looks=2 if later else None),
                *bid_tools(opp, workdir, on_search)],
         instructions=instructions,
         additional_context=context,
         tool_call_limit=80,
     )
-    result = agent.run(brief)
+    # A cache can be read only once the request that writes it has started answering, so writers
+    # that start together each pay to write the same text. The first writer of a bid goes ahead;
+    # the others wait for its first step (its first tool call), then read what it saved.
+    waiting = _head_start(shared)
+    if waiting is not None:
+        def first_step(function_name, function_call, arguments):
+            waiting.set()
+            return function_call(**arguments)
+        agent.tool_hooks = [first_step]
+    try:
+        result = agent.run(brief)
+    finally:
+        if waiting is not None:
+            waiting.set()  # a writer that failed before its first step must not hold the others
     # The agent library returns a failed run (out of credits, a provider error) as a normal reply
     # with the error as its text. A file built before the failure is half-finished: never save it.
     from agno.run.base import RunStatus
@@ -428,5 +553,6 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
         summary = json.loads(m.group(0)) if m else {}
     except ValueError:
         summary = {"raw": text[:3000]}
-    out = workdir / "output.docx"
-    return {"docx": out.read_bytes() if out.exists() else None, "summary": summary, "workdir": str(workdir)}
+    out = workdir / output
+    return {"docx": out.read_bytes() if out.exists() else None, "summary": summary, "workdir": str(workdir),
+            "output": output}

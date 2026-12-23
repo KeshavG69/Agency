@@ -394,8 +394,12 @@ def preview(opportunity_id: str, item_id: str, current_user: dict = Depends(get_
     return {"blocks": out, "title": record.get("title"), "edit_url": f.get("edit_url")}
 
 
-def _package_files(org: str, opportunity_id: str, row: dict) -> list[tuple[str, bytes]]:
-    """Every file on the checklist as it stands in the file storage now, as (unique name, bytes)."""
+def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool = True,
+                   folders: bool = False) -> list[tuple[str, bytes]]:
+    """Every file on the checklist as it stands in the file storage now, as (unique name, bytes).
+
+    `due_only` leaves out drafts prepared for later rounds: what goes to the government now must
+    never carry them. `folders` puts each file under its round's folder, for the full download."""
     from utils import bid_files
     from utils.scrub import clean_file
 
@@ -403,14 +407,20 @@ def _package_files(org: str, opportunity_id: str, row: dict) -> list[tuple[str, 
     out: list[tuple[str, bytes]] = []
     used: set[str] = set()
     for item in row.get("items") or []:
+        if due_only and not item.get("due_now", True):
+            continue
+        prefix = ""
+        if folders and item.get("phase"):
+            tag = "Submit now" if item.get("due_now", True) else "Prepared for later"
+            prefix = f"Phase {item.get('phase_order') or ''} - {tag}/".replace("  ", " ")
         for f in item.get("files") or []:
             doc = crm.get_document(f["id"])
             if not doc or not doc.get("sharepoint_item_id"):
                 continue
             base, ext = os.path.splitext(f["title"])
-            name, n = f["title"], 2
+            name, n = prefix + f["title"], 2
             while name in used:
-                name, n = f"{base} ({n}){ext}", n + 1
+                name, n = f"{prefix}{base} ({n}){ext}", n + 1
             try:
                 content = bid_files.read(org, doc)
             except Exception as exc:  # noqa: BLE001 — moved, deleted, or SharePoint is down
@@ -429,7 +439,8 @@ def download_package(opportunity_id: str, current_user: dict = Depends(get_curre
     org = _scope(opportunity_id, current_user)
     _need_download(current_user)
     row = _found(get_requirements_store().get(org, opportunity_id))
-    files = _package_files(org, opportunity_id, row)
+    # The download is every round's documents, each in its round's folder, and nothing else.
+    files = _package_files(org, opportunity_id, row, due_only=False, folders=True)
     if not files:
         raise HTTPException(status_code=404, detail="No files yet")
     buf = io.BytesIO()
@@ -444,6 +455,8 @@ def _outstanding(row: dict) -> list[str]:
     """What still stands between this package and being sendable, in plain words."""
     out = []
     for i in row.get("items") or []:
+        if not i.get("due_now", True):
+            continue  # a later round's draft doesn't hold up what is due now
         kind = i.get("production", "write")
         title = i.get("title")
         if kind == "sign" and not i.get("files"):

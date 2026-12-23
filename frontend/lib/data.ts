@@ -548,6 +548,12 @@ export interface RequirementItem {
   files: { id: string; title: string; size?: number; generated?: boolean; edit_url?: string | null }[];
   added_by_person?: boolean;
   dropped_by_reread?: boolean; // a re-read no longer lists this, but someone had worked on it
+  // Set when the whole package was built: the round this document belongs to.
+  phase?: string | null;
+  phase_order?: number | null;
+  due_now?: boolean; // false = a draft prepared for a later round, not part of what goes out now
+  output?: string | null; // "slides" for a deck
+  needs_restricted?: boolean; // can't be finished from the public files alone
 }
 
 type Evidence = { evidence?: Record<string, string>; unverified?: string[] };
@@ -616,6 +622,64 @@ export interface CapabilityMatrix {
   built_at?: string;
   rubric: Record<string, string>;
 }
+// ---- whole bid package: the scorecard and what the company must supply ------------------------
+export interface GradeCheck { check: string; ok: boolean | null; detail: string }
+export interface PhaseGrade {
+  phase: string;
+  summary: {
+    readiness: string;
+    compliance: { passed: number; of: number; percent: number | null; failed_rules: string[] };
+    score: {
+      lines_checked: number; answered: number; thin: number; missing: number; percent: number | null;
+      factors: { name: string; rating: "strong" | "adequate" | "weak"; why: string }[];
+    };
+    could_disqualify: number;
+    unsupported_claims?: number;
+  };
+  documents: { document: string; checks: GradeCheck[] }[];
+  judgement: {
+    elements: { document: string; name: string; present: boolean; quote: string }[];
+    points: { id: string; status: "answered" | "thin" | "missing"; quote: string; note: string }[];
+    flags: { kind: "banned_content" | "attested_as_fact" | "promise_for_others" | "unsupported_claim"; document: string; quote: string; why: string; in_library?: string }[];
+    fixes: string[];
+  };
+  note?: string;
+}
+export interface BidPackage {
+  status: "building" | "ready" | "failed" | null;
+  stage?: string | null;
+  error?: string | null;
+  built_at?: string;
+  written?: number;
+  planned?: number;
+  timings_seconds?: Record<string, number>;
+  bid?: {
+    summary?: string;
+    phases?: { order: number; name: string; due?: string | null; due_now: boolean }[];
+    scored_points?: { id: string; text: string; group?: string | null }[];
+  };
+  grades?: PhaseGrade[];
+  clashes?: { what: string; first: string; first_quote: string; second: string; second_quote: string }[] | null;
+  needs_input?: {
+    decisions: string[];
+    company_supplies: string[];
+    restricted: string[];
+    eligibility: string[];
+    ai_rules: string;
+    unproven_left_out: string[];
+  };
+}
+const pkgUrl = (id: string) => `/api/opportunities/${id}/package`;
+export async function fetchBidPackage(id: string): Promise<BidPackage> {
+  const { data } = await apiClient.get(pkgUrl(id));
+  return data;
+}
+/** Builds what changed and keeps the rest; `fresh` settles a new plan and rewrites every document. */
+export async function buildBidPackage(id: string, fresh = false): Promise<BidPackage> {
+  const { data } = await apiClient.post(`${pkgUrl(id)}/build`, null, { params: fresh ? { fresh: true } : undefined });
+  return data;
+}
+
 const capUrl = (id: string) => `/api/opportunities/${id}/capability`;
 export async function fetchCapability(id: string): Promise<CapabilityMatrix> {
   const { data } = await apiClient.get(capUrl(id));

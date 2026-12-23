@@ -152,17 +152,26 @@ class Settings(BaseSettings):
     # missed form can disqualify an offer), so it reads the original files rather than a digest.
     # Capped well under the model's context: at ~75k tokens of input GLM 5.3 Flash spent its whole
     # output budget and returned nothing. Past the cap, utils/solicitation_files.py keeps the
-    # instruction passages rather than the first pages.
+    # instruction passages rather than the first pages. This smaller cap is only for the agents
+    # on that model (the requirements checklist, the contract reader).
     REQUIREMENTS_MODEL: str = DEFAULT_TEXT_MODEL
     REQUIREMENTS_READ_CHARS: int = 160000
+    # How much of a solicitation's text is kept for the bid: what the reader of the rounds, the
+    # master plan and every writer are given (all on WRITER_MODEL, a 1M-token context). 750,000
+    # characters is about 190,000 tokens (the user's call, 2026-12-24; it was 160,000 for
+    # everything, which trimmed PEREGRINE's model agreement). Past it, long files are trimmed.
+    SOLICITATION_READ_CHARS: int = 750000
     # Writing the bid's documents. Set apart from DEFAULT_TEXT_MODEL because this text goes to
     # the government under the company's name.
     # Sonnet 5.5 (2026-12-09, the user's call): better proposal prose than Haiku 5.5, at $2/$10 per
     # million tokens against $0.10/$0.50. Used by the main writer and what writes with it: its
     # helpers and paragraph edits.
-    WRITER_MODEL: str = "anthropic/claude-sonnet-5.5"
+    WRITER_MODEL: str = "anthropic/claude-sonnet-5.6"
     # How hard the writer thinks; "low" made Sonnet 5.5 skip most of its searches.
     WRITER_EFFORT: str = "medium"
+    # The most a writer may produce in one reply. A host whose own limit is lower refuses the
+    # request outright (Perplexity allows 65,536), so lower this when pinning such a host.
+    WRITER_MAX_TOKENS: int = 128000
     # Which writer the Write button runs: "skill" = agent/document_writer.py (researches, lays out
     # in the company's format or fills the government's form, self-checks); "classic" = the older
     # proposal_writer pipeline. Switch back with WRITER_ENGINE=classic if the skill writer misbehaves.
@@ -170,6 +179,20 @@ class Settings(BaseSettings):
     # Jev (TypeSafe) via OpenRouter: a cheap decision model (probabilities, no prose) used to match
     # re-read checklist items and to check the Analyst's "blockers" against the company's files.
     JEV_MODEL: str = "typesafe/jev-1.14"
+    # Grading a drafted submission against its own solicitation (agent/proposal_grader.py). It
+    # reads as an evaluator and must quote the document for every finding, so not the cheap model.
+    # GPT-6 Luna (2026-12-23, the user's call, to cut cost): $0.10/$0.50 per million tokens against
+    # Sonnet 5.6's $2/$10. One run on the PEREGRINE package against Sonnet and GPT-6.1 Terra: same
+    # evaluator score and the same contradiction as Sonnet, but it checks forms in less detail
+    # (46 required parts in the last round against Sonnet's 67) and missed a second contradiction
+    # Terra found. Go back to Sonnet here if reviews start missing things. A stricter model
+    # (Terra) flags every figure outside the plan's proven facts; code settles those against the
+    # library itself (proposal_grader.library_support).
+    GRADER_MODEL: str = "openai/gpt-6-luna"
+    # Open models (DeepSeek, Kimi, GLM) are hosted by dozens of companies, and OpenRouter picks
+    # the cheapest unless told otherwise. Name one here (its OpenRouter slug, e.g. "perplexity")
+    # to send every non-Claude request to that host only: no fallback to another. Empty = any.
+    OPENROUTER_PROVIDER: str = ""
     # Rating the company against a solicitation (agent/capability_agent.py): an agent per area
     # researches the library (searches, reads whole proposals) and picks the proof. DeepSeek
     # V4.1 Flash, the user's call (2026-12-10; $0.045/$0.25 per million tokens, 1M context,

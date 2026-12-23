@@ -39,6 +39,9 @@ def _score(name: str, text: str, focus: re.Pattern = _INSTRUCTION) -> int:
     return len(focus.findall(text)) + 50 * len(focus.findall(name.replace("_", " ")))
 
 
+_GAP = "\n\n[…]\n\n"
+
+
 def _focus(text: str, room: int, focus: re.Pattern = _INSTRUCTION) -> str:
     """Fit a long file into `room` characters, keeping the opening (cover, dates, amendments)
     and the passages around its instructions, in document order."""
@@ -51,14 +54,40 @@ def _focus(text: str, room: int, focus: re.Pattern = _INSTRUCTION) -> str:
             spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
         else:
             spans.append((lo, hi))
+    # Room left after the instruction passages goes to the document from its start: a file with
+    # few such passages (a model agreement, a work statement) was otherwise cut to its first
+    # 6,000 characters however much room it had.
+    spare = room - sum(min(hi, len(text)) - lo for lo, hi in spans)
+    if spare > 0:
+        merged = [(0, spans[0][1] + spare)]
+        for lo, hi in spans[1:]:
+            if lo <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+            else:
+                merged.append((lo, hi))
+        spans = merged
     out, used = [], 0
     for lo, hi in spans:
-        piece = text[lo:hi][: room - used]
+        # The "[…]" between passages counts toward the room: a result even a little over it
+        # pushed the last short files of a package out.
+        piece = text[lo:hi][: room - used - (len(_GAP) if out else 0)]
         if not piece:
             break
+        used += len(piece) + (len(_GAP) if out else 0)
         out.append(piece)
-        used += len(piece)
-    return "\n\n[…]\n\n".join(out)
+    return _GAP.join(out)
+
+
+def _shares(sizes: list[int], cap: int) -> int:
+    """The most any one file may take so that all of them fit in `cap`: short files are kept
+    whole, and what they leave is split evenly between the long ones."""
+    left = cap
+    for n, size in enumerate(sorted(sizes)):
+        share = left // (len(sizes) - n)
+        if size > share:
+            return share
+        left -= size
+    return cap
 
 
 @dataclass
@@ -68,6 +97,14 @@ class SolicitationFiles:
     not_read: list[str] = field(default_factory=list)  # attachments left out, or unreadable
     from_summary: bool = False                         # only the stored digest was available
     truncated: bool = False                            # the package was over the size cap
+    files: list = field(default_factory=list)          # (name, whole text) of each file read
+    focus: re.Pattern = _INSTRUCTION
+
+    def fitted(self, cap: int) -> str:
+        """The same files cut to a smaller size, for a model that can't take the whole text."""
+        if len(self.text) <= cap or not self.files:
+            return self.text
+        return _fit(self.files, cap, self.focus, [n for n in self.not_read if "(package too large)" not in n])[0]
 
 
 def _manual_files(opp: dict) -> list[tuple[str, str]]:
@@ -91,7 +128,13 @@ def _sam_files(notice_id: str, result: SolicitationFiles) -> list[tuple[str, str
     if not raw:
         return out
     for a in select_attachments(raw):
-        if not a.selected:
+        # The Analyst's digest skips "boilerplate" (forms, templates, questionnaires, pricing
+        # sheets): they say nothing about whether to bid. For WRITING the bid they are the
+        # opposite: the compliance matrix template lists every volume and section, and the
+        # personnel, résumé and past-performance templates are documents to hand in. PEREGRINE
+        # Sentry was read as five items because half its public files were skipped this way.
+        form = (a.reason or "").startswith("boilerplate") and a.ext in (".docx", ".doc", ".pdf", "docx", "pdf")
+        if not a.selected and not form:
             result.not_read.append(a.name)  # named for the model: a required blank form lives here
             continue
         out.append((a.name, parse_document(a.download_url, timeout=120.0, filename=a.name) or ""))
@@ -123,19 +166,39 @@ def gather_files(opp: dict, focus: re.Pattern = _INSTRUCTION) -> SolicitationFil
         return result
 
     readable.sort(key=lambda f: _score(f[0], f[1], focus), reverse=True)
-    used, parts = 0, []
+    result.files, result.focus = readable, focus
+    result.text, result.read, left_out, result.truncated = _fit(readable, settings.SOLICITATION_READ_CHARS,
+                                                                focus, result.not_read)
+    result.not_read += left_out
+    return result
+
+
+def _fit(readable: list[tuple[str, str]], cap: int, focus: re.Pattern,
+         not_read: list[str]) -> tuple[str, list[str], list[str], bool]:
+    """The files as one text of at most `cap` characters (plus their headings):
+    (text, names read, names left out for size, whether anything was trimmed).
+
+    Over the cap, every file still gets in: short ones whole (a one-page form or template is a
+    document to hand in), and the long ones share what is left, so one 100-page model agreement
+    can't push the short forms out. PEREGRINE lost its personnel and résumé templates (1,227 and
+    724 characters) to a rule that dropped any file once under 2,000 characters of room remained."""
+    truncated = False
+    if sum(len(t) for _, t in readable) > cap:
+        share = _shares([len(t) for _, t in readable], cap)
+        readable = [(n, _focus(t, share, focus) if len(t) > share else t) for n, t in readable]
+        truncated = True
+    used, parts, read, left_out = 0, [], [], []
     for name, text in readable:
-        room = settings.REQUIREMENTS_READ_CHARS - used
-        if room < 2000:
-            result.truncated = True
-            result.not_read.append(f"{name} (package too large)")
+        room = cap - used
+        if room < min(2000, len(text)):  # only a file that does not fit, with next to no room left
+            truncated = True
+            left_out.append(f"{name} (package too large)")
             continue
         if len(text) > room:
-            text, result.truncated = _focus(text, room, focus), True
+            text, truncated = _focus(text, room, focus), True
         parts.append(f"===== FILE: {name} =====\n{text}")
-        result.read.append(name)
+        read.append(name)
         used += len(text)
-    if result.not_read:
-        parts.append("===== OTHER FILES IN THE PACKAGE (not read) =====\n" + "\n".join(result.not_read))
-    result.text = "\n\n".join(parts)
-    return result
+    if not_read or left_out:
+        parts.append("===== OTHER FILES IN THE PACKAGE (not read) =====\n" + "\n".join([*not_read, *left_out]))
+    return "\n\n".join(parts), read, left_out, truncated
