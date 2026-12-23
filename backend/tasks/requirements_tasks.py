@@ -70,7 +70,12 @@ def read_requirements_task(self, opportunity_id: str, organization_id: str) -> d
             store.mark_failed(organization_id, opportunity_id,
                               "There is no readable text in this opportunity's files.")
             return {"opportunity_id": opportunity_id, "status": "failed"}
-        outline = read_requirements(opp.get("title") or "this solicitation", files.text)
+        # The checklist's model can't take the whole text of a long package (see settings); the
+        # whole text is still what is stored below, for the plan and the writers.
+        from app.settings import settings
+
+        outline = read_requirements(opp.get("title") or "this solicitation",
+                                    files.fitted(settings.REQUIREMENTS_READ_CHARS))
     except Exception as exc:  # noqa: BLE001 — a dropped connection is worth a retry
         from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
 
@@ -87,7 +92,9 @@ def read_requirements_task(self, opportunity_id: str, organization_id: str) -> d
         return {"opportunity_id": opportunity_id, "status": "failed"}
     store.save_outline(organization_id, opportunity_id, outline, {
         "read": files.read, "not_read": files.not_read,
-        "from_summary": files.from_summary, "truncated": files.truncated,
+        "from_summary": files.from_summary,
+        # True when the checklist's model read a trimmed text, even if the stored text is whole.
+        "truncated": files.truncated or len(files.text) > settings.REQUIREMENTS_READ_CHARS,
         **number_check(opp.get("solicitation_number"), files.text),
     }, source_text=files.text)
     _fill_deadline(opportunity_id, organization_id, outline)

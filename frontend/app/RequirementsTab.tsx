@@ -479,7 +479,17 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
     );
   }
 
-  const items = r.items ?? [];
+  const all = r.items ?? [];
+  // Progress and "ready to send" count only what is due with this offer; later rounds are drafts.
+  const items = all.filter((i) => i.due_now !== false);
+  // Once the whole package is built each item knows its round: show them round by round.
+  const rounds: { name: string | null; dueNow: boolean; items: typeof all }[] = [];
+  for (const i of [...all].sort((a, b) => (a.phase_order ?? 0) - (b.phase_order ?? 0))) {
+    const name = all.some((x) => x.phase) ? i.phase ?? "Also on the list" : null;
+    const last = rounds[rounds.length - 1];
+    if (last && last.name === name) last.items.push(i);
+    else rounds.push({ name, dueNow: i.due_now !== false, items: [i] });
+  }
   const done = items.filter((i) => i.done).length;
   const toWrite = items.filter((i) => (i.production ?? "write") === "write");
   const written = toWrite.filter((i) => i.gen_status === "written").length;
@@ -608,11 +618,23 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
       )}
 
       <div className="sec-title">What to submit</div>
-      <ul className="req-list">
-        {items.map((i) => (
-          <Item key={i.id} item={i} oppId={opp.id} onRow={setRow} />
-        ))}
-      </ul>
+      {rounds.map((round) => (
+        <div key={round.name ?? "all"}>
+          {round.name && (
+            <h3 className="cap-area-name sc-round-head">
+              {round.name}{" "}
+              <span className={`req-owner${round.dueNow ? " ok" : ""}`}>
+                {round.dueNow ? "Submit now" : "Prepared for later — do not submit yet"}
+              </span>
+            </h3>
+          )}
+          <ul className="req-list">
+            {round.items.map((i) => (
+              <Item key={i.id} item={i} oppId={opp.id} onRow={setRow} />
+            ))}
+          </ul>
+        </div>
+      ))}
       <form
         className="req-add"
         onSubmit={(ev2) => {

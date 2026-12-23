@@ -59,6 +59,7 @@ import {
 import ContactsGraph from "./ContactsGraph";
 import RequirementsTab from "./RequirementsTab";
 import CapabilityTab from "./CapabilityTab";
+import ScorecardTab from "./ScorecardTab";
 import SharePointGraph from "./SharePointGraph";
 import WorkflowSettings from "./WorkflowSettings";
 import FilePreview from "./FilePreview";
@@ -89,7 +90,7 @@ import {
   callPlanQuery,
   opportunityListQuery,
   opportunityQuery,
-  capabilityQuery,
+  capabilityQuery, bidPackageQuery,
   requirementsQuery,
   organizationQuery,
   queryKeys,
@@ -1993,6 +1994,9 @@ function Detail({
   // the checklist doesn't refresh.
   const reqItems = useQuery(requirementsQuery(opp.id)).data?.items ?? [];
   const capGaps = useQuery(capabilityQuery(opp.id)).data?.stats?.gaps;
+  const pkg = useQuery(bidPackageQuery(opp.id)).data;
+  // What stands between the drafts and sending: the number worth seeing without opening the tab.
+  const toFix = (pkg?.grades ?? []).reduce((n, g) => n + g.summary.could_disqualify, 0);
 
   const tabs: { key: TabKey; label: string; count?: number | string }[] = [
     { key: "info", label: "Overview" },
@@ -2002,6 +2006,7 @@ function Detail({
       // "7/11" rather than a bare count: how far along it is matters more than how many.
       count: reqItems.length ? `${reqItems.filter((i) => i.done).length}/${reqItems.length}` : undefined,
     },
+    { key: "scorecard", label: "Scorecard", count: pkg?.status === "building" ? "building" : toFix ? `${toFix} to fix` : undefined },
     { key: "capability", label: "Capability", count: capGaps ? `${capGaps} gaps` : undefined },
     { key: "contacts", label: "Contacts", count: opp.recommended_contacts?.length ?? 0 },
     { key: "documents", label: "Documents", count: docs.length },
@@ -2190,6 +2195,7 @@ function Detail({
     >
       {tab === "info" && <InfoTab opp={opp} />}
       {tab === "requirements" && <RequirementsTab opp={opp} />}
+      {tab === "scorecard" && <ScorecardTab opp={opp} />}
       {tab === "capability" && <CapabilityTab opp={opp} />}
       {tab === "contacts" && (
         <ContactsTab

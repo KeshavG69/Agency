@@ -86,3 +86,27 @@ def test_an_untouched_draft_is_still_redrafted(monkeypatch):
     old = {"documents": ["Solicitation (CUI)"], "subject": "S", "body": "old text", "status": "drafted"}
     got, saved = _run_check(monkeypatch, old, ["Solicitation (CUI)", "Attachment 1a (CUI)"])
     assert got["status"] == "drafted" and "Attachment 1a (CUI)" in got["body"]
+
+
+def test_sam_marked_files_survive_a_failed_reading(monkeypatch):
+    """CNECTS: SAM.gov marked 35 attachments controlled, the model's reading failed twice, and
+    the whole check returned nothing. SAM's own marking needs no model."""
+    import agent.restricted_docs as rd
+    import client.crm_store as cs
+    import utils.sam_documents as sd
+    import agent.company_profile as cp
+
+    saved = []
+    crm = SimpleNamespace(get_opportunity=lambda oid, org: _opp(None),
+                          set_restricted_documents=lambda oid, org, req: saved.append(req))
+    monkeypatch.setattr(cs, "get_crm_store", lambda: crm)
+    monkeypatch.setattr(sd, "list_attachments", lambda nid: [
+        {"name": "RFP.pdf", "accessLevel": "public"}, {"name": "1. BOS-IT.docx", "accessLevel": "private"}])
+    monkeypatch.setattr(sd, "notice_description", lambda nid: "CUI documents are in the Bidder's Library")
+
+    def boom(*a, **k):
+        raise ValueError("unusable output")
+    monkeypatch.setattr(rd, "read_notice", boom)
+    monkeypatch.setattr(cp, "company_card", lambda org: {"name": "Acme"})
+    got = rd.check_opportunity("o1", "org1")
+    assert got and got["documents"] == ["1. BOS-IT.docx"] and saved

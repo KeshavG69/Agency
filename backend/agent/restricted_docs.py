@@ -168,7 +168,12 @@ def check_opportunity(opportunity_id: str, organization_id: str) -> dict | None:
         raw = list_attachments(opp["notice_id"]) or []
         public = [a.get("name") for a in raw if a.get("name") and (a.get("accessLevel") or "public") == "public"]
         locked = [a.get("name") for a in raw if a.get("name") and (a.get("accessLevel") or "public") != "public"]
-        reading = read_notice(opp.get("title") or "", notice_description(opp["notice_id"]), public)
+        try:
+            reading = read_notice(opp.get("title") or "", notice_description(opp["notice_id"]), public)
+        except Exception:  # noqa: BLE001 — the reading is extra; SAM's own marking below must survive it
+            logger.warning("Restricted-documents reading failed for %s; using SAM.gov's marking only",
+                           opportunity_id, exc_info=True)
+            reading = None
         if locked:  # SAM itself marks these as controlled: no reading needed to know
             reading = reading or RestrictedReading(restricted=True, quote="")
             reading.documents = list(dict.fromkeys([*reading.documents, *locked]))

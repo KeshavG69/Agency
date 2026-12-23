@@ -69,7 +69,7 @@ def main() -> None:
     _limits()
     # Imports the scripts commonly need, loaded BEFORE the guard: matplotlib's font cache and
     # numpy's start-up touch files and libraries the guard would refuse a script.
-    for name in ("docx", "matplotlib", "matplotlib.pyplot", "numpy", "PIL.Image"):
+    for name in ("docx", "pptx", "matplotlib", "matplotlib.pyplot", "numpy", "PIL.Image"):
         try:
             __import__(name)
         except Exception:  # noqa: BLE001 — a missing optional library is the script's problem

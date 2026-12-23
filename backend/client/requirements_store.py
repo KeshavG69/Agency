@@ -51,7 +51,8 @@ class RequirementsStore:
         self.opps = self.db["opportunities"]
 
     def _mirror(self, row: dict) -> None:
-        items = row.get("items") or []
+        # Only what is due with this offer counts: drafts prepared for later rounds don't.
+        items = [i for i in row.get("items") or [] if i.get("due_now", True)]
         self.opps.update_one(
             {"_id": ObjectId(row["opportunity_id"]), "organization_id": row["organization_id"]},
             {"$set": {
@@ -117,8 +118,8 @@ class RequirementsStore:
         # What a person added stays. What they ticked or attached but the new reading no longer
         # lists stays too, flagged, so it can't vanish without anyone noticing.
         for leftover in (o for o in old_items if id(o) not in taken):
-            if leftover.get("added_by_person"):
-                items.append(leftover)
+            if leftover.get("added_by_person") or leftover.get("added_by_package"):
+                items.append(leftover)  # a later round's document isn't in a reading of what is due now
             elif leftover.get("done") or leftover.get("files"):
                 items.append({**leftover, "dropped_by_reread": True})
         body = outline.model_dump(exclude={"items"})
@@ -181,6 +182,31 @@ class RequirementsStore:
                          source_ref=None, quote="", verified=True, added_by_person=True)
         return self._update(organization_id, opportunity_id,
                             {"$push": {"items": item}, "$set": {"updated_at": _utc_now()}})
+
+    def sync_package(self, organization_id: str, opportunity_id: str, wanted: list[dict]) -> Optional[dict]:
+        """Make the checklist hold every document of every round. `wanted` are the package's items
+        (title, kind, production, detail, page_limit, format, source_ref, phase, phase_order,
+        due_now, output, needs_restricted). An item already on the list keeps its id, files and
+        ticks and gains its round; a new one is added, marked as the package's."""
+        from utils.requirement_match import pair
+
+        row = self.get(organization_id, opportunity_id) or {}
+        old = [i for i in row.get("items") or [] if not i.get("dropped_by_reread")]
+        rest = [i for i in row.get("items") or [] if i.get("dropped_by_reread")]
+        pairs = pair(wanted, old)
+        taken = {id(o) for o in pairs.values()}
+        items = []
+        for n, w in enumerate(wanted):
+            prev = pairs.get(n)
+            if prev is not None:
+                items.append({**prev, **{k: w.get(k) for k in ("phase", "phase_order", "due_now", "output",
+                                                                 "needs_restricted")}})
+            else:
+                items.append(_new_item(**{"page_limit": None, "format": None, "source_ref": None, "quote": "",
+                                          "verified": True, **w}, added_by_package=True))
+        items += [o for o in old if id(o) not in taken] + rest
+        return self._update(organization_id, opportunity_id,
+                            {"$set": {"items": items, "updated_at": _utc_now()}})
 
     def remove_item(self, organization_id: str, opportunity_id: str, item_id: str) -> Optional[dict]:
         return self._update(organization_id, opportunity_id,

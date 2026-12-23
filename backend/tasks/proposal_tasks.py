@@ -2,6 +2,7 @@
 import logging
 import os
 import re
+from pathlib import Path
 from datetime import datetime, timezone
 
 from app.settings import settings
@@ -22,13 +23,13 @@ def writable(row: dict) -> list[dict]:
     return [i for i in row.get("items") or [] if i.get("production", "write") == "write"]
 
 
-def _filename(title: str) -> str:
+def _filename(title: str, ext: str = ".docx") -> str:
     # Accents become their plain letter (Résumés -> Resumes) before anything unsafe is dropped.
     import unicodedata
 
     plain = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode()
     clean = re.sub(r"[^A-Za-z0-9 ._()-]+", " ", plain)
-    return (" ".join(clean.split())[:80] or "document") + ".docx"
+    return (" ".join(clean.split())[:80] or "document") + ext
 
 
 # "All files shall be titled, '<Company Name> CIT Network Services SSN'": the name the government
@@ -100,6 +101,8 @@ def queue_package(opportunity_id: str, organization_id: str, employee_email: str
     for item in writable(row):
         if only_unwritten and item.get("gen_status") == WRITTEN:
             continue
+        if not item.get("due_now", True):
+            continue  # a later round's draft is written with the whole package, from its plan
         queue_item(opportunity_id, organization_id, item["id"], employee_email)
         queued += 1
     return queued
@@ -376,8 +379,27 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
         beat()  # every tool call is progress: keeps a 10-minute write from looking stuck
         say("step", _skill_line(kind, what, found))
 
-    res = write_with_skill(organization_id, {**opp, "id": opportunity_id}, row, brief, source,
-                           employee_email, voice=voice, on_search=on_step)
+    # A bid with a package (agent/bid_package.py) has one plan every document follows, and
+    # each document belongs to a round with its own rules.
+    from client.package_store import get_package_store
+
+    pkg = get_package_store().get(organization_id, opportunity_id, full=True) or {}
+    bid = pkg.get("bid") or {}
+    phase = next((p for p in bid.get("phases") or [] if p.get("name") == item.get("phase")), None)
+    output = "output.pptx" if item.get("output") == "slides" else "output.docx"
+    siblings = [i.get("title") for i in row.get("items") or []
+                if phase and i.get("phase") == item.get("phase") and i.get("id") != item_id
+                and not i.get("dropped_by_reread")]
+    from client.llm_client import cost_meter
+
+    with cost_meter() as spent:
+        res = write_with_skill(organization_id, {**opp, "id": opportunity_id}, bid if phase else row, brief, source,
+                               employee_email, voice=voice, on_search=on_step,
+                               plan=(pkg.get("plan_text") or "") if phase else "", phase=phase,
+                               siblings=siblings, output=output)
+    # What this document cost to write, kept on its line (the exact charge, see client/llm_client.py).
+    store.edit_item(organization_id, opportunity_id, item_id, {"gen_cost": spent.usage})
+    logger.info("Proposal: writing %s cost $%.2f in %d model calls", item.get("title"), spent.usage["cost"], spent.usage["calls"])
     if not res.get("docx"):
         raise RuntimeError("The writer finished without saving a document.")
     summary = res.get("summary") or {}
@@ -386,15 +408,17 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
     beat()
     card = company_card(organization_id)
     gaps = [*_as_list(summary.get("gaps")), *_as_list(summary.get("to_verify"))]
-    text = "\n".join(p.text for p in Document(io.BytesIO(res["docx"])).paragraphs)
-    gaps += _identity_check(text, card)
+    ext = Path(output).suffix
+    if ext == ".docx":  # a deck has no Word paragraphs to check the address in
+        text = "\n".join(p.text for p in Document(io.BytesIO(res["docx"])).paragraphs)
+        gaps += _identity_check(text, card)
 
     legal = card.get("name") if card.get("uei") else None
     prescribed = required_name(row, item, legal)
     if title_rule(row) and not prescribed:
         gaps.append(f'Rename the file to the solicitation\'s required title: "{title_rule(row)}". '
                     "Add your UEI in Organisation settings and Collecct will name it for you.")
-    name = free_name(row, item_id, prescribed or _filename(item.get("title") or "Document"))
+    name = free_name(row, item_id, prescribed or _filename(item.get("title") or "Document", ext))
     content = clean_file(name, res["docx"])
     saved = bid_files.save(organization_id, opportunity_id, name, content,
                            bid_files.subfolder_for(item.get("title")))
@@ -404,7 +428,9 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
     doc_id = bid_files.record(opportunity_id, "proposal_writer", "proposal", name, saved, previous)
     limit, _ = _page_budget(item.get("page_limit"))
     cover, _ = front_matter(item.get("page_limit"), (row.get("format_rules") or {}).get("page_counting"))
-    pages = summary.get("pages") if isinstance(summary.get("pages"), int) else estimate_pages(content, skip_cover=cover)
+    pages = summary.get("pages") if isinstance(summary.get("pages"), int) or ext != ".docx" \
+        else estimate_pages(content, skip_cover=cover)
+    pages = pages if isinstance(pages, int) else 0
     if limit and pages > limit:
         gaps.append(f"About {pages} pages against a {limit}-page limit — needs trimming.")
     say("step", f"Saved “{name}” to the bid's folder")
