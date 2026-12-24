@@ -224,6 +224,26 @@ class LibraryStore:
 
         return passages_text(organization_id, item_id)
 
+    def source_texts(self, organization_id: str, item_ids: Iterable[str]) -> dict[str, str]:
+        """source_text for many files at once: {item_id: text}. One query per 25 files instead
+        of one per file (69 files took 51 s one by one and 9 s this way, 2026-12-25). In
+        batches so one reply is never the whole library's text. A file read before its text
+        was kept falls back to its passages in the graph, as source_text does."""
+        ids = list(dict.fromkeys(i for i in item_ids if i))
+        out: dict[str, str] = {}
+        for n in range(0, len(ids), 25):
+            for row in self.docs.find({"organization_id": organization_id, "item_id": {"$in": ids[n:n + 25]}},
+                                      {"item_id": 1, "source_text": 1}):
+                if row.get("source_text"):
+                    out[row["item_id"]] = row["source_text"]
+        missing = [i for i in ids if i not in out]
+        if missing:
+            from client.library_graph import passages_text
+
+            for i in missing:
+                out[i] = passages_text(organization_id, i)
+        return out
+
     def pending_ids(self, organization_id: str) -> list[str]:
         return [d["item_id"] for d in self.docs.find(
             {"organization_id": organization_id, "status": PENDING}, {"item_id": 1})]

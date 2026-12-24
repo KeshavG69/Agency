@@ -61,16 +61,12 @@ def _ingest(organization_id: str, opps: list, analyze: bool = True) -> dict:
         pass
     created = updated = 0
     touched: list[str] = []  # ids of every notice written this run — they get documents next
-    for o in opps:
-        action = None
-        for attempt in range(3):  # remote DB occasionally resets a connection mid-batch
-            try:
-                action, crm_id = crm.upsert_opportunity(o, organization_id)
-                touched.append(crm_id)
-                break
-            except Exception as exc:  # noqa: BLE001
-                if attempt == 2:
-                    logger.warning("SAM Radar: upsert failed for %s: %s", o.notice_id, exc)
+    # In batches (two lookups and one write per 200 notices), not two round trips per notice.
+    for done in crm.upsert_opportunities(opps, organization_id):
+        if done is None:
+            continue
+        action, crm_id = done
+        touched.append(crm_id)
         created += action == "created"
         updated += action == "updated"
     # Documents FIRST, then the Analyst — in one task (tasks/sam_document_tasks.py). This used

@@ -382,12 +382,12 @@ def run_analyst_selected(
     """
     crm = get_crm_store()
     organization_id = str(current_user["organization_id"])
+    # One query for all of them, read as a stream: each record carries its document text, so
+    # they are handed to the worker one at a time and never all held in memory together.
     started = 0
-    for oid in req.ids:
-        opp = crm.get_opportunity(oid, organization_id)
-        if opp is not None:
-            analyze_opportunity_task.delay(opp, requested=True)
-            started += 1
+    for opp in crm.opportunities_in(req.ids, organization_id):
+        analyze_opportunity_task.delay(opp, requested=True)
+        started += 1
     return {"started": started, "requested": len(req.ids)}
 
 

@@ -227,7 +227,17 @@ class _Grounder:
         it came from. Capped: past that, a sentence has to cite its file."""
         if self._everything is None:
             parts, size = [], 0
-            for item_id in self.rows:
+            ids = list(self.rows)
+            for n, item_id in enumerate(ids):
+                if item_id not in self._texts and n % 25 == 0:
+                    # Fetch the next 25 files together. In steps, so reading stops at the cap
+                    # below instead of pulling a whole large library first.
+                    try:
+                        want = [i for i in ids[n:n + 25] if i not in self._texts]
+                        for i, raw in self.store.source_texts(self.org, want).items():
+                            self._texts[i] = (_tokens(raw), _numbers(raw))
+                    except Exception:  # noqa: BLE001 — _text below still reads one at a time
+                        pass
                 t = self._text(item_id)
                 if size + len(t) > 3_000_000:
                     break

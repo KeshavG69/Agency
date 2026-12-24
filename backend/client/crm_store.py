@@ -10,9 +10,12 @@ create_call, create_task.
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from datetime import date, datetime, timedelta, timezone
+
+from typing import Optional
 
 from bson import ObjectId
 from pymongo import ReturnDocument, UpdateOne
@@ -21,6 +24,8 @@ from pymongo.errors import DuplicateKeyError
 from client.mongo import mongo_db, together
 from models.opportunity import OUTCOME_STAGES, Opportunity
 from models.verdict import AnalystVerdict
+
+logger = logging.getLogger(__name__)
 
 
 # Cursor batch size for reads that fetch a bounded working set in one go.
@@ -131,6 +136,70 @@ class CRMStore:
 
         res = self.opps.insert_one(doc)
         return "created", str(res.inserted_id)
+
+    def upsert_opportunities(self, opps: list[Opportunity], organization_id: str) -> list[Optional[tuple[str, str]]]:
+        """upsert_opportunity for a whole batch: [(action, id)] in the order given, None for one
+        that could not be written. Same matching and the same fields left alone.
+
+        One by one this is two round trips per notice, so a daily SAM.gov scan of a few hundred
+        notices was several hundred trips. Here each 200 notices are two lookups and one bulk
+        write. In batches, so one request is never thousands of notices (or their document
+        text) at once. If a batch is refused (two imports racing on the same solicitation, a
+        dropped connection), its notices are written one at a time the old way, with retries."""
+        from pymongo import InsertOne, UpdateOne
+
+        out: list[Optional[tuple[str, str]]] = [None] * len(opps)
+        for start in range(0, len(opps), 200):
+            chunk = list(enumerate(opps[start:start + 200], start))
+            try:
+                sols = [o.solicitation_number for _, o in chunk if o.solicitation_number]
+                nids = [o.notice_id for _, o in chunk if not o.solicitation_number and o.notice_id]
+                have: dict[tuple[str, str], ObjectId] = {}
+                if sols:
+                    for r in self.opps.find({"organization_id": organization_id, "solicitation_number": {"$in": sols}},
+                                            {"solicitation_number": 1}):
+                        have.setdefault(("s", r["solicitation_number"]), r["_id"])
+                if nids:
+                    for r in self.opps.find({"organization_id": organization_id, "notice_id": {"$in": nids}},
+                                            {"notice_id": 1}):
+                        have.setdefault(("n", r["notice_id"]), r["_id"])
+                ops, results = [], {}
+                for n, opp in chunk:
+                    doc = opp.model_dump()
+                    doc["organization_id"] = organization_id
+                    key = (("s", opp.solicitation_number) if opp.solicitation_number
+                           else ("n", opp.notice_id) if opp.notice_id else None)
+                    _id = have.get(key) if key else None
+                    if _id is not None:
+                        for k in ("contract_vehicle", "sin"):
+                            if doc.get(k) is None:
+                                doc.pop(k, None)
+                        doc.pop("stage", None)
+                        ops.append(UpdateOne({"_id": _id}, {"$set": doc}))
+                        results[n] = ("updated", str(_id))
+                    else:
+                        doc.setdefault("stage", "Discover")
+                        doc["_id"] = ObjectId()
+                        if key:  # the same notice twice in one batch: the second updates the first
+                            have[key] = doc["_id"]
+                        ops.append(InsertOne(doc))
+                        results[n] = ("created", str(doc["_id"]))
+                if ops:
+                    self.opps.bulk_write(ops, ordered=True)
+                for n, r in results.items():
+                    out[n] = r
+            except Exception:  # noqa: BLE001
+                logger.warning("Bulk upsert of %d opportunities was refused; writing them one at a time", len(chunk))
+                for n, opp in chunk:
+                    for attempt in range(3):  # the remote DB occasionally resets a connection
+                        try:
+                            out[n] = self.upsert_opportunity(opp, organization_id)
+                            break
+                        except Exception as exc:  # noqa: BLE001
+                            if attempt == 2:
+                                logger.warning("Upsert failed for %s: %s", opp.notice_id or opp.solicitation_number,
+                                               type(exc).__name__)
+        return out
 
     def insert_opportunity(self, opp: Opportunity, organization_id: str) -> str:
         """Always insert a NEW opportunity (no dedup) — used for manual creation.
@@ -253,6 +322,28 @@ class CRMStore:
             return None  # malformed id — treat as not found, never raise
         doc = self.opps.find_one({"_id": oid, "organization_id": organization_id})
         return _serialize(doc) if doc else None
+
+    def opportunities_in(self, opportunity_ids: list[str], organization_id: str):
+        """get_opportunity for many ids in one query, org-scoped, in the order asked. Yields one
+        full record at a time (a small cursor batch), so records that each carry their document
+        text are never all in memory together. Malformed or foreign ids are simply absent."""
+        oids = []
+        for i in dict.fromkeys(opportunity_ids):
+            try:
+                oids.append(ObjectId(i))
+            except Exception:  # noqa: BLE001 — malformed id: treat as not found
+                continue
+        if not oids:
+            return
+        if len(oids) <= 50:  # the usual hand-picked few: keep the order they were picked in
+            found = {d["_id"]: d for d in self.opps.find({"_id": {"$in": oids}, "organization_id": organization_id})}
+            for o in oids:
+                if o in found:
+                    yield _serialize(found[o])
+            return
+        for n in range(0, len(oids), 50):
+            for d in self.opps.find({"_id": {"$in": oids[n:n + 50]}, "organization_id": organization_id}, batch_size=10):
+                yield _serialize(d)
 
     def set_restricted_documents(self, opportunity_id: str, organization_id: str,
                                  request: dict | None) -> None:

@@ -145,6 +145,25 @@ class RequirementsStore:
             "read_at": _utc_now(), "approved_at": None, "approved_by": None, "updated_at": _utc_now(),
         }})
 
+    def edit_items(self, organization_id: str, opportunity_id: str, item_ids: list[str],
+                   fields: dict) -> Optional[dict]:
+        """edit_item for several lines at once, with the same fields: one update and one mirror,
+        where a loop of edit_item is two round trips per line (and sends the whole checklist
+        back each time)."""
+        ids = [i for i in dict.fromkeys(item_ids) if i]
+        if not ids:
+            return self.get(organization_id, opportunity_id)
+        sets = {f"items.$[line].{k}": v for k, v in fields.items()}
+        sets["updated_at"] = _utc_now()
+        row = self.rows.find_one_and_update(
+            {"organization_id": organization_id, "opportunity_id": opportunity_id},
+            {"$set": sets}, array_filters=[{"line.id": {"$in": ids}}],
+            projection={"_id": 0, "source_text": 0}, return_document=ReturnDocument.AFTER,
+        )
+        if row:
+            self._mirror(row)
+        return row
+
     def edit_item(self, organization_id: str, opportunity_id: str, item_id: str, fields: dict) -> Optional[dict]:
         sets = {f"items.$.{k}": v for k, v in fields.items()}
         sets["updated_at"] = _utc_now()

@@ -148,7 +148,8 @@ def build_voice_profile(organization_id: str, save: bool = True) -> dict | None:
 
     rows = _samples(organization_id)
     store = get_library_store()
-    texts = [(r, store.source_text(organization_id, r["item_id"])) for r in rows]
+    got = store.source_texts(organization_id, [r["item_id"] for r in rows])  # one query, not one per sample
+    texts = [(r, got.get(r["item_id"])) for r in rows]
     # A file full of our own review markers is one of our drafts, whoever saved it where.
     texts = [(r, t) for r, t in texts if t and len(t.strip()) > 800 and len(_OUR_MARKERS.findall(t)) < 3]
     if len(texts) < MIN_SAMPLES:
@@ -290,8 +291,9 @@ def example_paragraphs(organization_id: str, topic: str, voice: dict | None, n: 
     except Exception:  # noqa: BLE001
         short = ""
     store, best = get_library_store(), []
+    got = store.source_texts(organization_id, ids)  # one query, not one per file
     for iid in ids:
-        text = store.source_text(organization_id, iid) or ""
+        text = got.get(iid) or ""
         cands = [p.strip() for p in _PARA.split(text) if 250 <= len(p.strip()) <= 1400
                  and not re.search(r"\|\s*\|", p) and p.count("\n") < 6
                  and not _OUR_MARKERS.search(p) and _own_voice(p, short)]
