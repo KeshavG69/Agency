@@ -33,13 +33,13 @@ export default function ScorecardTab({ opp }: { opp: Opportunity }) {
       <div className="req-empty">
         {building ? (
           <p className="req-muted">
-            {p?.stage ?? "Starting"}… Writing every round takes 20 to 30 minutes. You can leave this page.
+            {p?.stage ?? "Starting"}… Writing every document takes 20 to 30 minutes. You can leave this page.
           </p>
         ) : (
           <p className="req-muted">
             {p?.status === "failed" && p.error
               ? p.error
-              : "No scores yet. Build the whole package from the Requirements tab, and the drafts are scored here against the solicitation's own rules."}
+              : "Nothing to review yet. Once the documents are written, they are checked here against the solicitation's own rules."}
           </p>
         )}
       </div>

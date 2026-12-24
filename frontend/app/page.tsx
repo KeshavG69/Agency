@@ -74,6 +74,8 @@ import { useBuildAlsoPrices, usePackageAutoStart } from "./PackageBuild";
 import SideNav from "./SideNav";
 import PipelineBoard from "./PipelineBoard";
 import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
+import Logo from "@/components/Logo";
+import { BidSteps, SubNav, useBidProgress } from "./BidSteps";
 import ContractsView from "./ContractsView";
 import { OUTCOMES, type Outcome, contractForOpportunityQuery, setOpportunityOutcome } from "@/lib/contracts";
 import { useUiStore, type ViewKey, type TabKey } from "@/lib/stores/uiStore";
@@ -130,7 +132,7 @@ const isProcessing = (o: Opportunity) =>
   !!o.capture_approved && !o.captured_at && !o.capture_failed_at;
 const activityChip = (o: Opportunity): { label: string; cls: string } | null => {
   if (o.ingest_error) return { label: "Ingest failed", cls: "failed" };
-  if (isIngesting(o)) return { label: "Ingesting", cls: "ingesting" };
+  if (isIngesting(o)) return { label: "Being read", cls: "ingesting" };
   if (o.capture_error) return { label: "Capture failed", cls: "failed" };
   if (isProcessing(o)) return { label: "Processing", cls: "processing" };
   return null;
@@ -182,15 +184,17 @@ const NO_CALLS: CallPlanItem[] = [];
 
 // Pipeline stages shown as the portfolio nav. "All" first.
 const FILTERS: { key: string; label: string; match: (o: Opportunity) => boolean }[] = [
-  { key: "all", label: "All opportunities", match: () => true },
-  { key: "ingesting", label: "Ingesting", match: (o) => isIngesting(o) },
-  { key: "processing", label: "Processing", match: (o) => isProcessing(o) },
-  { key: "Bid", label: "Bid — pursue", match: (o) => o.bid_decision === "Bid" },
-  { key: "Watch", label: "Watch — revisit", match: (o) => o.bid_decision === "Watch" },
+  // The decision first, in the order a person works them; then the two states that are only
+  // worth a filter while something is actually in them (the bar hides those at zero).
+  { key: "all", label: "All", match: () => true },
+  { key: "Bid", label: "Bid", match: (o) => o.bid_decision === "Bid" },
+  { key: "Watch", label: "Watch", match: (o) => o.bid_decision === "Watch" },
   { key: "No-Bid", label: "No-bid", match: (o) => o.bid_decision === "No-Bid" },
-  { key: "captured", label: "Capture complete", match: (o) => !!o.captured_at },
-  // Awaiting analysis = no verdict yet AND not still ingesting (those live in Ingesting).
-  { key: "new", label: "Awaiting analysis", match: (o) => !o.bid_decision && !isIngesting(o) },
+  // Not analysed = no verdict yet AND not still being read (those are under "Being read").
+  { key: "new", label: "Not analysed", match: (o) => !o.bid_decision && !isIngesting(o) },
+  { key: "captured", label: "Capture done", match: (o) => !!o.captured_at },
+  { key: "ingesting", label: "Being read", match: (o) => isIngesting(o) },
+  { key: "processing", label: "Capture running", match: (o) => isProcessing(o) },
 ];
 
 // Status pills the board can show: "all" (every column) or one verdict column. The others
@@ -212,8 +216,8 @@ export default function Page() {
   if (isInitializing || !user) {
     return (
       <div className="loading-full" style={{ flexDirection: "column", gap: 14 }}>
-        <div className="word" style={{ fontFamily: "var(--font-display)", fontSize: 30 }}>
-          Collecct<span style={{ color: "var(--accent-2)" }}>.</span>
+        <div className="word">
+          <Logo size={34} />
         </div>
         <div style={{ fontFamily: "var(--font-sans)", fontSize: 14, color: "var(--muted)" }}>
           {serverUnreachable
@@ -858,7 +862,7 @@ function Console({ user }: { user: User }) {
       }
     } catch {
       setError(
-        "SAM.gov pull failed — check the backend, worker, SAM_GOV_API_KEY, and that your company UEI is set in Organisation settings.",
+        "Couldn't pull from SAM.gov. Check that your company UEI is set in Settings, then try again.",
       );
     } finally {
       setPulling(false);
@@ -912,7 +916,7 @@ function Console({ user }: { user: User }) {
       await analyzeIds(ids);
       setPicked(new Set());
     } catch {
-      setError("Couldn't analyze the selected opportunities — is the backend + worker running?");
+      setError("Couldn't analyze the selected opportunities. Try again in a minute.");
     } finally {
       setAnalyzingSel(false);
     }
@@ -1025,7 +1029,7 @@ function Console({ user }: { user: User }) {
       loadCounts();
       void reload();
     } catch {
-      setError("Capture failed — is the backend + worker running?");
+      setError("Capture failed. Try again in a minute.");
     } finally {
       setCapturing(false);
     }
@@ -1046,7 +1050,7 @@ function Console({ user }: { user: User }) {
         }
       }
     } catch {
-      setError("Couldn't draft outreach — is the backend + worker running?");
+      setError("Couldn't draft outreach. Try again in a minute.");
     } finally {
       setOutreachBusy(null);
     }
@@ -1071,7 +1075,7 @@ function Console({ user }: { user: User }) {
         }
       }
     } catch {
-      setError("Couldn't regenerate this email — is the backend + worker running?");
+      setError("Couldn't regenerate this email. Try again in a minute.");
     } finally {
       setOutreachOne(null);
     }
@@ -1386,7 +1390,7 @@ function Console({ user }: { user: User }) {
                     <span className="sort-caret">{sortKey === k ? (sortDir === "asc" ? "↑" : "↓") : ""}</span>
                   </th>
                 ))}
-                <th>Stage</th>
+                <th>Decision</th>
                 {([
                   ["response_deadline", "Deadline"],
                   ["priority_score", "Priority"],
@@ -1480,7 +1484,7 @@ function Console({ user }: { user: User }) {
                       <td className="col-agency">{o.agency || "—"}</td>
                       <td className="col-stage" onClick={(e) => e.stopPropagation()}>
                         <span className={`badge row-badge ${chip ? chip.cls : badgeClass(o.bid_decision)}`}>
-                          {chip ? chip.label : o.bid_decision ?? "New"}
+                          {chip ? chip.label : o.bid_decision ?? "Not analysed"}
                         </span>
                         {/* An in-flight row (ingesting / capture running) has no verdict to
                             set yet, so it keeps the plain chip and no controls. */}
@@ -1504,6 +1508,8 @@ function Console({ user }: { user: User }) {
                       </td>
                       <td className={`col-deadline num ${overdue ? "overdue" : ""}`}>
                         {fmtDate(o.response_deadline)}
+                        {/* A date in the past beside a "Bid" badge read as a live bid. */}
+                        {overdue && <span className="dl-closed">Closed</span>}
                       </td>
                       <td className="col-pri num">
                         <span className="pri-dot" style={{ background: priColor(o.priority_score) }} />
@@ -1837,7 +1843,7 @@ function CallPlanView() {
     <div className="callplan">
       <div className="cp-head">
         <h2>
-          Call Plan{" "}
+          Calls{" "}
           <span className="c" title={`${active.length} still to call`}>
             {ordered.length}
           </span>
@@ -2007,6 +2013,14 @@ function Detail({
   const alsoPrices = useBuildAlsoPrices(opp.id, !!opp.id);
   const showCaptureFoot = captured || !quickQuote || ownBid;
   const [assignOpen, setAssignOpen] = useState(false);
+  // Open the list of what to submit and bring a step's own part of it (the price line, the
+  // send block) into view, so the button lands on the thing it names.
+  const goToStep = (step: "price" | "send") => {
+    setTab("requirements");
+    window.setTimeout(() => {
+      document.querySelector(`[data-step="${step}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 350);
+  };
 
   // Read live, not from `opp`: this pane holds its own copy of the opportunity, which a tick in
   // the checklist doesn't refresh.
@@ -2015,22 +2029,46 @@ function Detail({
   // What stands between the drafts and sending: the number worth seeing without opening the tab.
   const toFix = (pkg?.grades ?? []).reduce((n, g) => n + g.summary.could_disqualify, 0);
 
-  const tabs: { key: TabKey; label: string; count?: number | string }[] = [
-    { key: "info", label: "Overview" },
+  // One line of truth for where this bid is; the step bar, the section badges and the footer
+  // all read it, so they can no longer disagree.
+  const progress = useBidProgress(opp, ownBid);
+
+  // Four sections instead of eight tabs. The eight views still exist (and keep their keys, so
+  // every link into one still works); related ones now sit together under one heading.
+  type GroupKey = "overview" | "proposal" | "people" | "files";
+  const groups: { key: GroupKey; label: string; count?: number | string; views: { key: TabKey; label: string; count?: number | string }[] }[] = [
     {
-      key: "requirements",
-      label: "Requirements",
-      // "7/11" rather than a bare count: how far along it is matters more than how many.
-      count: reqItems.length ? `${reqItems.filter((i) => i.done).length}/${reqItems.length}` : undefined,
+      key: "overview",
+      label: "Overview",
+      views: [
+        { key: "info", label: "Summary" },
+        { key: "capability", label: "Capability", count: capGaps ? `${capGaps} gaps` : undefined },
+        // No count: the trail's length is not a to-do, and a number here would read as one.
+        { key: "agent", label: "How it was decided" },
+      ],
     },
-    { key: "scorecard", label: "Scorecard", count: pkg?.status === "building" ? "building" : toFix ? `${toFix} to fix` : undefined },
-    { key: "capability", label: "Capability", count: capGaps ? `${capGaps} gaps` : undefined },
-    { key: "contacts", label: "Contacts", count: opp.recommended_contacts?.length ?? 0 },
-    { key: "documents", label: "Documents", count: docs.length },
-    { key: "activity", label: "Activity", count: tasks.length },
-    // No count: the trail's length is not a to-do, and a number here would read as one.
-    { key: "agent", label: "Agent" },
+    {
+      key: "proposal",
+      label: "Proposal",
+      // What is written, not what is ticked: the number a person is actually waiting on.
+      count: pkgBuilding ? "writing" : progress.toWrite ? `${progress.written}/${progress.toWrite}` : undefined,
+      views: [
+        { key: "requirements", label: "What to submit", count: reqItems.length || undefined },
+        { key: "scorecard", label: "Review", count: pkgBuilding ? "writing" : toFix ? `${toFix} to fix` : undefined },
+      ],
+    },
+    {
+      key: "people",
+      label: "People",
+      count: opp.recommended_contacts?.length || undefined,
+      views: [
+        { key: "contacts", label: "Contacts", count: opp.recommended_contacts?.length || undefined },
+        { key: "activity", label: "Activity", count: tasks.length || undefined },
+      ],
+    },
+    { key: "files", label: "Files", count: docs.length || undefined, views: [{ key: "documents", label: "Files" }] },
   ];
+  const group = groups.find((g) => g.views.some((v) => v.key === tab)) ?? groups[0];
 
   const due = dueLabel(opp.response_deadline);
   const assigned = opp.assigned_to ?? [];
@@ -2038,11 +2076,18 @@ function Detail({
 
   return (
     <RecordLayout
-      sections={tabs}
-      active={tab}
-      onSelect={setTab}
+      sections={groups}
+      active={group.key}
+      onSelect={(k) => setTab((groups.find((g) => g.key === k) ?? groups[0]).views[0].key)}
       header={
         <div className="detail-head record-head">
+          {/* A bid is a page now, so it has a way back that says where it goes. */}
+          <button type="button" className="sheet-back" onClick={() => useUiStore.getState().setSelectedId(null)}>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M9.5 3.5L5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            Back to the list
+          </button>
           <div className="dh-top">
             <div>
               <h1>{opp.title}</h1>
@@ -2064,7 +2109,7 @@ function Detail({
                 {!opp.bid_decision && (
                   <>
                     <span className="sep">·</span>
-                    <span className="badge none">Unanalyzed</span>
+                    <span className="badge none">Not analysed</span>
                   </>
                 )}
               </div>
@@ -2078,6 +2123,7 @@ function Detail({
               </div>
             )}
           </div>
+          <BidSteps progress={progress} onOpen={setTab} />
         </div>
       }
       rail={
@@ -2120,7 +2166,7 @@ function Detail({
             <RailRow label="Vehicle" value={opp.contract_vehicle} />
           </RailCard>
 
-          <RailCard title="SharePoint folder">
+          <RailCard title="Bid folder">
             {folderUrl ? (
               <a className="rc-link" href={folderUrl} target="_blank" rel="noreferrer">
                 {opp.sharepoint_folder?.name ?? "Open folder"} ↗
@@ -2159,13 +2205,9 @@ function Detail({
         <div className="detail-foot">
           {captured || ownBid ? (
             <>
-              {/* The next step is the package: one click opens the Requirements tab and starts
-                  the build there (after the solicitation is read, if it hasn't been yet). */}
-              {pkgBuilt ? (
-                <button className="btn primary" onClick={() => setTab("scorecard")}>
-                  View the scorecard
-                </button>
-              ) : (
+              {/* One button, and it follows the steps to the end: write, review, price, send.
+                  It used to stop at "View the scorecard", two steps short of a submitted bid. */}
+              {!pkgBuilt ? (
                 <button
                   className="btn primary"
                   disabled={pkgBuilding || autoStart !== "idle"}
@@ -2177,7 +2219,7 @@ function Detail({
                   {pkgBuilding || autoStart === "starting" ? (
                     <>
                       <span className="spin" />
-                      Building the package…
+                      Writing the documents…
                     </>
                   ) : autoStart === "reading" ? (
                     <>
@@ -2185,8 +2227,31 @@ function Detail({
                       Reading the solicitation…
                     </>
                   ) : (
-                    "Build the whole package"
+                    "Write the documents"
                   )}
+                </button>
+              ) : progress.current.key === "review" ? (
+                <button className="btn primary" onClick={() => setTab("scorecard")}>
+                  {progress.toFix ? `Review ${progress.toFix} to fix` : "Review the drafts"}
+                </button>
+              ) : progress.current.key === "price" ? (
+                <button className="btn primary" onClick={() => goToStep("price")} disabled={progress.current.state === "busy"}>
+                  {progress.current.state === "busy" ? (
+                    <>
+                      <span className="spin" />
+                      Pricing…
+                    </>
+                  ) : (
+                    "Price this bid"
+                  )}
+                </button>
+              ) : progress.sent ? (
+                <button className="btn" onClick={() => setTab("documents")}>
+                  Open the files
+                </button>
+              ) : (
+                <button className="btn primary" onClick={() => goToStep("send")}>
+                  Download and send
                 </button>
               )}
               {captured && (
@@ -2205,9 +2270,9 @@ function Detail({
                       Drafting mail…
                     </>
                   ) : opp.outreach_drafted_at ? (
-                    "Re-run mail"
+                    "Redraft outreach emails"
                   ) : (
-                    "Run mail"
+                    "Draft outreach emails"
                   )}
                 </button>
               )}
@@ -2236,12 +2301,18 @@ function Detail({
           ) : ownBid ? (
             <span className="foot-note">
               {pkgBuilt
-                ? "Every round is written and scored."
+                ? progress.sent
+                  ? `${opp.stage}. Nothing left to do here.`
+                  : progress.current.key === "review"
+                    ? "The drafts are written. Check what could hold them back before they go out."
+                    : progress.current.key === "price"
+                      ? "The drafts are ready. The price is the last piece."
+                      : "Everything is ready. Download the files, send them yourself, then mark the bid Submitted."
                 : autoStart === "reading"
-                  ? "The build starts by itself when the files are read. This takes a few minutes; you can leave this page open on any tab."
+                  ? "Writing starts by itself when the files are read. This takes a few minutes; you can leave this page open on any tab."
                   : pkgBuilding
-                    ? "Writing every round takes 20 to 30 minutes. You can leave this page."
-                    : `Writes every round of this bid from one plan, then scores the drafts.${alsoPrices}`}
+                    ? "Writing every document takes 20 to 30 minutes. You can leave this page."
+                    : `Writes every document this bid needs from one plan, then checks the drafts.${alsoPrices}`}
             </span>
           ) : !canCapture ? (
             <span className="foot-note">Only “Bid” opportunities advance to capture.</span>
@@ -2253,6 +2324,7 @@ function Detail({
         </>
       }
     >
+      <SubNav items={group.views} active={tab} onSelect={setTab} label={group.label} />
       {tab === "info" && <InfoTab opp={opp} />}
       {tab === "requirements" && <RequirementsTab opp={opp} />}
       {tab === "scorecard" && <ScorecardTab opp={opp} />}
@@ -3151,10 +3223,10 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
   return (
     <div style={{ maxWidth: 820, margin: "0 auto", padding: "28px 24px", width: "100%", overflowY: "auto" }}>
       <h1 style={{ fontFamily: "var(--font-display)", fontSize: 24, fontWeight: 500, letterSpacing: "-0.015em", color: "var(--ink)" }}>
-        Organisation
+        Settings
       </h1>
       <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
-        Manage your company profile and team.
+        Your company profile, your team, and what Collecct is connected to.
       </div>
 
       <div className="tabs" style={{ marginTop: 18 }}>

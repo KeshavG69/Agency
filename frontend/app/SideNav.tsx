@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTheme } from "next-themes";
 import type { User } from "@/lib/types";
 import type { ViewKey } from "@/lib/stores/uiStore";
 import { Icon } from "@/components/Icon";
+import Logo from "@/components/Logo";
 
 // Simple stroke glyphs (24×24, drawn with currentColor) so the nav needs no icon package.
 const GLYPHS: Record<ViewKey, ReactNode> = {
@@ -23,30 +25,26 @@ const GLYPHS: Record<ViewKey, ReactNode> = {
   ),
 };
 
-// Grouped the way people think about their day: what I do, the work itself, the company's
-// shared stuff. Contracts / Proposals join "Work" when those modules exist — no dead links.
+// Two unlabelled groups: the work you do every day, then the things you set up and look at
+// now and then. The old Me / Work / Company headings named three groups of two or three links
+// each: more words to read than the links they sorted.
 const GROUPS: { label: string; items: { key: ViewKey; label: string; admin?: boolean }[] }[] = [
   {
-    label: "Me",
+    label: "Daily work",
     items: [
       { key: "today", label: "Today" },
-      { key: "dashboard", label: "Dashboard" },
-    ],
-  },
-  {
-    label: "Work",
-    items: [
       { key: "pipeline", label: "Pipeline" },
-      { key: "callplan", label: "Call Plan" },
+      { key: "callplan", label: "Calls" },
       { key: "contracts", label: "Contracts" },
+      { key: "contacts", label: "Contacts" },
     ],
   },
   {
     label: "Company",
     items: [
-      { key: "contacts", label: "Contacts" },
+      { key: "dashboard", label: "Dashboard" },
       { key: "documents", label: "Library", admin: true },
-      { key: "org", label: "Organisation", admin: true },
+      { key: "org", label: "Settings", admin: true },
     ],
   },
 ];
@@ -55,7 +53,7 @@ const COLLAPSE_KEY = "collecct.sidenav.collapsed";
 
 /**
  * Primary navigation, down the left edge (replaces the old top bar). Brand at the top,
- * sections grouped Me / Work / Company, the user menu pinned to the bottom. Collapses to
+ * two unlabelled groups, the user menu pinned to the bottom. Collapses to
  * an icon strip; the choice is remembered per browser.
  */
 export default function SideNav({
@@ -74,6 +72,13 @@ export default function SideNav({
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // Light or dark, one click. It follows the computer's setting until someone picks; the
+  // choice is then remembered in this browser. Read only after mount: the server cannot know
+  // the theme, and guessing would flash the wrong icon.
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const dark = mounted && resolvedTheme === "dark";
 
   // Read the remembered width once on mount (localStorage is client-only, and can throw in
   // private windows — a failure just means the default, expanded).
@@ -111,8 +116,7 @@ export default function SideNav({
     <aside className={`sidenav ${collapsed ? "collapsed" : ""}`}>
       <div className="sn-top">
         <div className="sn-brand">
-          {collapsed ? "C" : <span className="sn-word">Collecct</span>}
-          <span className="dot">.</span>
+          <Logo size={24} />
         </div>
         <button
           className="sn-collapse"
@@ -131,8 +135,7 @@ export default function SideNav({
           const items = g.items.filter((i) => !i.admin || isAdmin);
           if (items.length === 0) return null;
           return (
-            <div className="sn-group" key={g.label}>
-              <div className="sn-label">{g.label}</div>
+            <div className="sn-group" key={g.label} role="group" aria-label={g.label}>
               {items.map((i) => (
                 <button
                   key={i.key}
@@ -161,6 +164,24 @@ export default function SideNav({
           );
         })}
       </nav>
+
+      <div className="sn-theme">
+        <button
+          type="button"
+          className="sn-theme-btn"
+          onClick={() => setTheme(dark ? "light" : "dark")}
+          aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+          title={dark ? "Switch to light" : "Switch to dark"}
+        >
+          <Icon viewBox="0 0 24 24" width={17} height={17} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" motion="none">
+            {dark ? (
+              <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4L7 17M17 7l1.4-1.4M12 8a4 4 0 100 8 4 4 0 000-8z" />
+            ) : (
+              <path d="M20 14.5A8 8 0 019.5 4a7 7 0 1010.5 10.5z" />
+            )}
+          </Icon>
+        </button>
+      </div>
 
       <div className="sn-user" ref={ref}>
         <button className="sn-userbtn" onClick={() => setMenuOpen((v) => !v)} title={collapsed ? `${user.firstName} ${user.lastName}` : undefined}>

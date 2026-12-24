@@ -76,7 +76,7 @@ export default function CallPlanFilters({
       <div className="fb-facets">
         <input
           className="fb-search cp-search"
-          placeholder="Search pursuits, agencies, contacts…"
+          placeholder="Search bids, agencies, contacts…"
           value={filters.q}
           onChange={(e) => set({ q: e.target.value })}
         />

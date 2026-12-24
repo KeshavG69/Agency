@@ -1,22 +1,22 @@
 ---
 name: Collecct
-description: Government-document discipline, warmed by a single green — a capture-operations console for govcon business development.
+description: A calm capture-operations console for govcon business development. Soft page, white (or raised dark) cards, one green. Sentence-case labels, 14px body, 8px controls and 12px cards. Redesigned 2026-12-25; the rules live in the 'COLLECCT 2' block at the end of frontend/app/globals.css.
 colors:
-  paper: "#ffffff"
-  ink: "#171717"
+  paper: "#f5f6f7"
+  ink: "#14171a"
   surface: "#ffffff"
-  surface-2: "#f4f4f4"
-  muted-foreground: "#6b6b6b"
-  line: "#e2e2e2"
+  surface-2: "#eef0f2"
+  muted-foreground: "#5b6570"
+  line: "#e1e4e8"
   go-green: "#006b4f"
   go-green-ink: "#40be96"
   stop-red: "#ae2e24"
   watch-amber: "#b45309"
-  paper-dark: "#0f0f0f"
-  ink-dark: "#f5f5f5"
-  surface-dark: "#1f1f1f"
-  surface-2-dark: "#292929"
-  line-dark: "#2a2a2a"
+  paper-dark: "#0d0f11"
+  ink-dark: "#eceef1"
+  surface-dark: "#15181b"
+  surface-2-dark: "#1d2125"
+  line-dark: "#262b30"
   ring-dark: "#40be96"
   deadline-week: "#006b4f"
   deadline-month: "#2f9e78"
@@ -57,7 +57,7 @@ typography:
     letterSpacing: "-0.015em"
   body:
     fontFamily: "Geist Sans, system-ui, -apple-system, sans-serif"
-    fontSize: "13px"
+    fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.5
   body-sm:
