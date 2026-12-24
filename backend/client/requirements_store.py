@@ -44,6 +44,22 @@ def _new_item(**fields) -> dict:
             "gen_status": None, "added_by_person": False, **fields}
 
 
+def replaced_by_package(item: dict) -> bool:
+    """A line the solicitation read listed for Collecct to write, that nobody has touched, and
+    that the package's own lines did not take over: the package wrote it as separate sections
+    (a "White Paper" line beside its Title Page, Executive Summary...). It is set aside, never
+    deleted: it leaves the counts and is listed apart, so nothing disappears silently."""
+    return (not item.get("added_by_person") and not item.get("added_by_package")
+            and item.get("production", "write") == "write"
+            and not item.get("files") and not item.get("gen_status")
+            and not item.get("done") and not (item.get("note") or "").strip())
+
+
+def counted(items: list[dict]) -> list[dict]:
+    """The lines that still count: everything but those the package replaced."""
+    return [i for i in items if not i.get("replaced_by_package")]
+
+
 class RequirementsStore:
     def __init__(self) -> None:
         self.db = mongo_db(tz_aware=True)
@@ -52,7 +68,7 @@ class RequirementsStore:
 
     def _mirror(self, row: dict) -> None:
         # Only what is due with this offer counts: drafts prepared for later rounds don't.
-        items = [i for i in row.get("items") or [] if i.get("due_now", True)]
+        items = [i for i in counted(row.get("items") or []) if i.get("due_now", True)]
         self.opps.update_one(
             {"_id": ObjectId(row["opportunity_id"]), "organization_id": row["organization_id"]},
             {"$set": {
@@ -199,12 +215,14 @@ class RequirementsStore:
         for n, w in enumerate(wanted):
             prev = pairs.get(n)
             if prev is not None:
-                items.append({**prev, **{k: w.get(k) for k in ("phase", "phase_order", "due_now", "output",
-                                                                 "needs_restricted")}})
+                items.append({**prev, "replaced_by_package": False,
+                              **{k: w.get(k) for k in ("phase", "phase_order", "due_now", "output",
+                                                       "needs_restricted")}})
             else:
                 items.append(_new_item(**{"page_limit": None, "format": None, "source_ref": None, "quote": "",
                                           "verified": True, **w}, added_by_package=True))
-        items += [o for o in old if id(o) not in taken] + rest
+        items += [{**o, "replaced_by_package": True} if replaced_by_package(o) else o
+                  for o in old if id(o) not in taken] + rest
         return self._update(organization_id, opportunity_id,
                             {"$set": {"items": items, "updated_at": _utc_now()}})
 

@@ -190,7 +190,9 @@ STEPS: tuple[Step, ...] = (
     ),
     Step(
         kind="approve_capture", lead_days=14, min_runway=3,
-        pending=lambda o, c: o.get("bid_decision") == "Bid" and not o.get("capture_approved"),
+        # A bid a person added themselves is already their go-ahead: nothing to approve.
+        pending=lambda o, c: (o.get("bid_decision") == "Bid" and not o.get("capture_approved")
+                              and not added_by_person(o)),
         title=lambda o, c: f"Approve capture on “{_short(o)}”",
         reason=lambda o, c: f"{_verdict_line(o)} — capture is waiting on your go-ahead.",
     ),
@@ -228,6 +230,11 @@ STEPS: tuple[Step, ...] = (
         reason=lambda o, c: "Everything upstream is done. Get it in.",
     ),
 )
+
+def added_by_person(o: dict) -> bool:
+    """Pasted as a link or uploaded by someone, not found by the daily scan."""
+    return bool(o.get("added_by")) or o.get("source") == "manual"
+
 
 def _bid(o: dict) -> bool:
     return o.get("bid_decision") == "Bid"
@@ -267,8 +274,8 @@ GSA_STEPS: tuple[Step, ...] = (
         kind="check_requirements", lead_days=7, min_runway=2,
         pending=lambda o, c: _bid(o) and not o.get("requirements_approved_at"),
         title=lambda o, c: f"Check what “{_short(o)}” requires",
-        reason=lambda o, c: "Review the list of required documents and approve it before writing "
-                            "anything — one missed form can disqualify the quote.",
+        reason=lambda o, c: "Review the list of required documents, then build the whole package "
+                            "from it — one missed form can disqualify the quote.",
     ),
     Step(
         kind="get_pricing", lead_days=5, min_runway=1,

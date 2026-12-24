@@ -73,7 +73,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
     from agent.phase_plan import read_phases
     from agent.proposal_grader import check_consistency, grade_phase, library_texts
     from app.settings import settings
-    from tasks.proposal_tasks import QUEUED, WRITTEN, _current_file, _now, write_item_task
+    from tasks.proposal_tasks import FAILED, QUEUED, WRITTEN, _current_file, _now, write_item_task
     from utils import bid_files
     from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
 
@@ -134,8 +134,10 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
                            "phase_order": phase.get("order"), "due_now": bool(phase.get("due_now")),
                            "output": item.get("output"), "needs_restricted": bool(item.get("needs_restricted"))})
         row = req.sync_package(organization_id, opportunity_id, wanted) or {}
-        ids = {(i.get("phase"), i.get("title")): i["id"] for i in row.get("items") or []}
-        mine = [ids[(w["phase"], w["title"])] for w in wanted if (w["phase"], w["title"]) in ids]
+        # sync_package lists the package's documents first, in the order asked for. By position,
+        # not by title: a line that was already on the checklist keeps its own title, so a lookup
+        # by the plan's title silently left that document out of the build.
+        mine = [i["id"] for i in (row.get("items") or [])[:len(wanted)]]
         by_id = {i["id"]: i for i in row.get("items") or []}
         written_from = dict(prev.get("written_from") or {})
         todo = to_write([by_id[i] for i in mine], written_from, plan_hash, fresh, WRITTEN)
@@ -148,16 +150,27 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
                           {"gen_status": QUEUED, "gen_error": None, "gen_at": _now()})
 
         def write(item_id: str) -> None:
-            try:
-                write_item_task.run(opportunity_id, organization_id, item_id, employee_email)
-                # Marked as each one finishes, so a build that dies at 8 of 12 keeps those 8.
+            # Run here, not through the queue, so the task's own retry never happens: a failed
+            # attempt is tried once more, and a document that still has no file is marked failed.
+            # Left at "writing", the build would call itself ready with a document missing.
+            now = None
+            for attempt in (1, 2):
+                try:
+                    write_item_task.run(opportunity_id, organization_id, item_id, employee_email)
+                except Exception:  # noqa: BLE001 — the package goes on
+                    logger.exception("Package: writing %s failed (attempt %d of 2)", item_id, attempt)
                 now = next((i for i in (req.get(organization_id, opportunity_id) or {}).get("items") or []
                             if i.get("id") == item_id), None)
                 if now and now.get("gen_status") == WRITTEN:
+                    # Marked as each one finishes, so a build that dies at 8 of 12 keeps those 8.
                     written_from[item_id] = item_mark(now, plan_hash)
                     pkg.set(organization_id, opportunity_id, {f"written_from.{item_id}": written_from[item_id]})
-            except Exception:  # noqa: BLE001 — the task marks its own line failed; the package goes on
-                logger.exception("Package: writing %s failed", item_id)
+                    return
+                if now and now.get("gen_error") == OUT_OF_CREDITS:  # a second try can't fix this
+                    return
+            if not (now and now.get("gen_status") == FAILED):
+                req.edit_item(organization_id, opportunity_id, item_id,
+                              {"gen_status": FAILED, "gen_error": "Couldn't write this document. Try again."})
 
         with ThreadPoolExecutor(max_workers=_WRITERS) as pool:
             list(pool.map(write, todo))
@@ -226,6 +239,8 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             "status": READY, "stage": None, "error": None, "grades": grades, "clashes": clashes,
             "timings_seconds": timings, "built_at": datetime.now(timezone.utc),
             "written": len(files), "planned": len(mine), "rewritten": len(todo), "reviewed": now_reviewed,
+            # Named, so "ready" never hides a document the build could not write.
+            "not_written": [by_id[i].get("title") for i in mine if i not in files and i in by_id],
             "needs_input": {"decisions": plan.decisions, "company_supplies": theirs, "restricted": restricted,
                             "eligibility": bid.get("eligibility") or [], "ai_rules": bid.get("ai_rules") or "",
                             "unproven_left_out": proof["dropped"]},

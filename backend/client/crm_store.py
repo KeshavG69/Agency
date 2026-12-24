@@ -67,7 +67,7 @@ MAX_PAGE_SIZE = 100
 SLIM_PROJECTION: dict[str, int] = {f: 1 for f in (
     "title", "solicitation_number", "notice_id", "agency", "naics", "psc_code", "set_aside",
     "opp_type", "posted_date", "response_deadline", "estimated_value", "place_of_performance",
-    "stage", "source", "link", "priority_score", "bid_decision", "decision_overridden",
+    "stage", "source", "added_by", "link", "priority_score", "bid_decision", "decision_overridden",
     "analyzed_at", "capture_approved", "captured_at", "capture_error", "ingesting", "ingest_error",
     "assigned_to", "contacts_searched_at", "outreach_drafted_at", "poc_name", "poc_email",
     "organization_id", "contract_vehicle", "sin", "requirements_status", "requirements_done",
@@ -268,6 +268,14 @@ class CRMStore:
             self.opps.update_one(key, {"$set": {"restricted_documents": request}})
 
     # --- capture gate (human approval) ------------------------------------
+    def mark_added_by(self, opportunity_id: str, organization_id: str, email: str) -> None:
+        """A person added this bid themselves (pasted its link or uploaded its files). That is
+        their decision to pursue it, so it needs no capture approval before work starts."""
+        self.opps.update_one(
+            {"_id": ObjectId(opportunity_id), "organization_id": organization_id},
+            {"$set": {"added_by": (email or "").lower() or "a person"}},
+        )
+
     def mark_capture_approved(self, opportunity_id: str) -> None:
         """Human-approve an opportunity for capture (lets the capture agents run).
 
@@ -626,7 +634,7 @@ class CRMStore:
         "bid_decision", "priority_score", "risk_level", "risk_factors", "ingesting",
         "capture_approved", "captured_at", "capture_failed_at", "capture_error",
         "capture_reviewed_at", "poc_name", "poc_email", "recommended_contacts",
-        "contract_vehicle", "source", "requirements_approved_at",
+        "contract_vehicle", "source", "added_by", "requirements_approved_at",
     )}
 
     # Exactly what call_plan() reads to build a card, and nothing else. Same reasoning as

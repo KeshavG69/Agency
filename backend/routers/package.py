@@ -40,9 +40,15 @@ def build_package(opportunity_id: str, fresh: bool = False,
     org = _scope(opportunity_id, current_user)
     if not get_requirements_store().source_text(org, opportunity_id).strip():
         raise HTTPException(status_code=400, detail="Open the Requirements tab first, so Collecct can read the solicitation.")
-    if (_row(org, opportunity_id) or {}).get("status") == BUILDING:
+    _row(org, opportunity_id)  # first frees a build that died with its worker
+    if not get_package_store().claim_build(org, opportunity_id, "Queued"):
         raise HTTPException(status_code=409, detail="This package is already being built.")
+    from tasks.action_plan_tasks import plan_org_actions
     from tasks.package_tasks import queue_build
 
+    # Starting the build is the person agreeing the list of documents: there is no separate
+    # approval step. It also closes the "check what this requires" card on Today.
+    get_requirements_store().approve(org, opportunity_id, (current_user.get("email") or "").lower())
+    plan_org_actions.delay(org)
     queue_build(opportunity_id, org, _reader(current_user), fresh)
     return _row(org, opportunity_id)
