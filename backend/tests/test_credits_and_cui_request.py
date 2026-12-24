@@ -9,9 +9,35 @@ from utils.structured import RunFailed, run_structured
 # The messages OpenRouter actually sent us when the account ran dry.
 REAL = [
     "Error code: 403 - {'error': {'message': 'Key limit exceeded (total limit). Manage it using ...'}}",
-    "Error code: 402 - {'error': {'message': 'This request would exceed your available credits given your "
-    "current in-flight requests.', 'metadata': {'reason': 'in_flight_budget_exhausted'}}}",
+    "Error code: 402 - {'error': {'message': 'This request requires more credits, or fewer max_tokens. You "
+    "requested up to 60000 tokens, but can only afford 37919.'}}",
 ]
+
+# Not an empty account: credit is set aside for requests still in progress, and waiting frees it.
+# Deployed PeopleSoft build, 2026-12-24: six writers at once, $38 in the account, two documents
+# refused and marked "out of credits".
+HELD = ("Error code: 402 - {'error': {'message': 'This request would exceed your available credits given your "
+        "current in-flight requests.', 'metadata': {'reason': 'in_flight_budget_exhausted', 'limit_source': "
+        "'openrouter_in_flight_budget', 'remedy_hint': 'Retry after your in-flight requests complete'}}}")
+
+
+def test_credit_held_by_work_in_progress_is_not_an_empty_account():
+    from utils.ai_errors import CREDIT_TIED_UP, credit_sentence, credit_tied_up
+
+    err = RuntimeError("The writer's run failed: " + HELD)
+    assert credit_tied_up(err) and not out_of_credits(err)
+    assert credit_sentence(err) == CREDIT_TIED_UP
+    # seen through a wrapper, the way a retry raises it
+    try:
+        try:
+            raise err
+        except RuntimeError as inner:
+            raise ValueError("retry") from inner
+    except ValueError as outer:
+        assert credit_tied_up(outer) and not out_of_credits(outer)
+    assert not credit_tied_up(RuntimeError(REAL[0])) and credit_sentence(RuntimeError("timeout")) is None
+
+
 
 
 def test_anthropics_own_credit_error_is_recognised():

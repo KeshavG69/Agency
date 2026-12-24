@@ -299,14 +299,20 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
             store.edit_item(organization_id, opportunity_id, item_id,
                             {"gen_status": FAILED, "gen_error": OUT_OF_CREDITS})
             return {"item_id": item_id, "status": FAILED}
+        from utils.ai_errors import CREDIT_TIED_UP, credit_tied_up
+
+        tied_up = credit_tied_up(exc)  # credit held by other documents being written: it frees up
         if self.request.retries < self.max_retries:
-            say("step", "That attempt didn't work, so I'm trying again")
-            raise self.retry(exc=exc)
+            say("step", "The AI account is busy with other documents, so I'm waiting a minute and trying again"
+                if tied_up else "That attempt didn't work, so I'm trying again")
+            raise self.retry(exc=exc, countdown=60) if tied_up else self.retry(exc=exc)
         # Plain text only: gen_error and the chat are shown in the browser. The raw error is logged.
         logger.exception("Proposal: couldn't write %s", item.get("title"))
-        say("ai", "I couldn't finish this draft. Ask me to try again, and tell me anything that might help.")
+        say("ai", CREDIT_TIED_UP if tied_up else
+            "I couldn't finish this draft. Ask me to try again, and tell me anything that might help.")
         store.edit_item(organization_id, opportunity_id, item_id,
-                        {"gen_status": FAILED, "gen_error": "Couldn't write this document. Try again."})
+                        {"gen_status": FAILED,
+                         "gen_error": CREDIT_TIED_UP if tied_up else "Couldn't write this document. Try again."})
         return {"item_id": item_id, "status": FAILED}
 
 
@@ -608,7 +614,9 @@ def answer_task(self, opportunity_id: str, organization_id: str, item_id: str, q
         logger.exception("Writer chat: couldn't answer on %s", item_id)
         from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
 
-        say("ai", OUT_OF_CREDITS if out_of_credits(exc) else "Sorry, I couldn't answer that just now. Please ask again.")
+        from utils.ai_errors import credit_sentence
+
+        say("ai", credit_sentence(exc) or "Sorry, I couldn't answer that just now. Please ask again.")
         return {"item_id": item_id, "answered": False}
     finally:
         store.edit_item(organization_id, opportunity_id, item_id, {"chat_status": None})

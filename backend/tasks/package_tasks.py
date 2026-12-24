@@ -75,7 +75,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
     from app.settings import settings
     from tasks.proposal_tasks import FAILED, QUEUED, WRITTEN, _current_file, _now, write_item_task
     from utils import bid_files
-    from utils.ai_errors import OUT_OF_CREDITS, out_of_credits
+    from utils.ai_errors import CREDIT_TIED_UP, OUT_OF_CREDITS, credit_sentence, credit_tied_up
 
     pkg, req, crm = get_package_store(), get_requirements_store(), get_crm_store()
     opp = crm.get_opportunity(opportunity_id, organization_id)
@@ -153,12 +153,21 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             # Run here, not through the queue, so the task's own retry never happens: a failed
             # attempt is tried once more, and a document that still has no file is marked failed.
             # Left at "writing", the build would call itself ready with a document missing.
-            now = None
-            for attempt in (1, 2):
+            # Credit held by the other writers frees up as they finish, so that case gets more
+            # tries with a wait between them. (Six writers at once reserved more than the balance;
+            # two documents were refused and wrongly marked "out of credits".)
+            now, attempt, tries = None, 0, 2
+            while attempt < tries:
+                attempt += 1
+                tied_up = False
                 try:
                     write_item_task.run(opportunity_id, organization_id, item_id, employee_email)
-                except Exception:  # noqa: BLE001 — the package goes on
-                    logger.exception("Package: writing %s failed (attempt %d of 2)", item_id, attempt)
+                except Exception as exc:  # noqa: BLE001 — the package goes on
+                    tied_up = credit_tied_up(exc)
+                    logger.warning("Package: writing %s failed (attempt %d): %s", item_id, attempt,
+                                   "credit held by work in progress" if tied_up else type(exc).__name__)
+                    if not tied_up:
+                        logger.exception("Package: writing %s failed", item_id)
                 now = next((i for i in (req.get(organization_id, opportunity_id) or {}).get("items") or []
                             if i.get("id") == item_id), None)
                 if now and now.get("gen_status") == WRITTEN:
@@ -166,9 +175,16 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
                     written_from[item_id] = item_mark(now, plan_hash)
                     pkg.set(organization_id, opportunity_id, {f"written_from.{item_id}": written_from[item_id]})
                     return
-                if now and now.get("gen_error") == OUT_OF_CREDITS:  # a second try can't fix this
+                if now and now.get("gen_error") == OUT_OF_CREDITS:  # another try can't fix this
                     return
-            if not (now and now.get("gen_status") == FAILED):
+                if tied_up:
+                    tries = 5
+                    if attempt < tries:
+                        time.sleep(45 * attempt)
+            if tied_up:
+                req.edit_item(organization_id, opportunity_id, item_id,
+                              {"gen_status": FAILED, "gen_error": CREDIT_TIED_UP})
+            elif not (now and now.get("gen_status") == FAILED):
                 req.edit_item(organization_id, opportunity_id, item_id,
                               {"gen_status": FAILED, "gen_error": "Couldn't write this document. Try again."})
 
@@ -250,5 +266,5 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
         logger.exception("Package build failed for %s", opportunity_id)
         # Plain text only: this message is shown in the browser. The raw error is logged above.
         pkg.mark_failed(organization_id, opportunity_id,
-                        OUT_OF_CREDITS if out_of_credits(exc) else "Couldn't build the package this time. Try again in a few minutes.")
+                        credit_sentence(exc) or "Couldn't build the package this time. Try again in a few minutes.")
         return {"opportunity_id": opportunity_id, "status": "failed"}
