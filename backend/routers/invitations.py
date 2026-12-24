@@ -61,7 +61,7 @@ class AcceptInvitationRequest(BaseModel):
 
 
 @router.post("")
-async def send_invitation(
+def send_invitation(
     invite_data: InviteUserRequest,
     current_user: dict = Depends(require_admin)
 ):
@@ -136,7 +136,7 @@ async def send_invitation(
 
 
 @router.get("")
-async def list_invitations(
+def list_invitations(
     status: str = None,
     current_user: dict = Depends(require_admin)
 ):
@@ -177,7 +177,7 @@ async def list_invitations(
 
 
 @router.get("/stats")
-async def get_invitation_stats(current_user: dict = Depends(require_admin)):
+def get_invitation_stats(current_user: dict = Depends(require_admin)):
     """
     Get invitation statistics for the organization (admin only).
 
@@ -220,7 +220,7 @@ async def get_invitation_stats(current_user: dict = Depends(require_admin)):
 
 
 @router.delete("/{invitation_id}")
-async def revoke_invitation(
+def revoke_invitation(
     invitation_id: str,
     current_user: dict = Depends(require_admin)
 ):
@@ -262,7 +262,7 @@ async def revoke_invitation(
 
 
 @router.post("/{invitation_id}/resend")
-async def resend_invitation(
+def resend_invitation(
     invitation_id: str,
     current_user: dict = Depends(require_admin)
 ):
@@ -301,7 +301,7 @@ async def resend_invitation(
 
 
 @router.get("/validate/{token}")
-async def validate_invitation_token(token: str):
+def validate_invitation_token(token: str):
     """
     Validate invitation token (public endpoint).
 

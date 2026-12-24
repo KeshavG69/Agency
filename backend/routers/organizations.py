@@ -117,7 +117,7 @@ def _with_workflow(org: dict) -> dict:
 
 
 @router.get("/me")
-async def get_my_organization(current_user: dict = Depends(get_current_user)):
+def get_my_organization(current_user: dict = Depends(get_current_user)):
     """Current user's organization details."""
     org = get_organization_crud().get_by_id(current_user["organization_id"])
     if not org:
@@ -126,7 +126,7 @@ async def get_my_organization(current_user: dict = Depends(get_current_user)):
 
 
 @router.patch("/me")
-async def update_organization(body: OrgUpdateRequest, current_user: dict = Depends(require_admin)):
+def update_organization(body: OrgUpdateRequest, current_user: dict = Depends(require_admin)):
     """Update the organization's name and/or UEI (admin only)."""
     updates: dict = {}
     if body.name is not None:
@@ -202,7 +202,7 @@ def _voice_out(org_id: str) -> dict:
 
 
 @router.get("/me/voice")
-async def get_voice(current_user: dict = Depends(get_current_user)):
+def get_voice(current_user: dict = Depends(get_current_user)):
     """How the company writes, as learned from its own documents, plus the admin's notes."""
     return _voice_out(str(current_user["organization_id"]))
 
@@ -225,7 +225,7 @@ def rebuild_voice(current_user: dict = Depends(require_admin)):
 
 
 @router.post("/me/uei-lookup")
-async def lookup_organization_uei(current_user: dict = Depends(require_admin)):
+def lookup_organization_uei(current_user: dict = Depends(require_admin)):
     """Fetch the org's SAM.gov entity details from its stored UEI and save them (admin only)."""
     org = get_organization_crud().get_by_id(current_user["organization_id"])
     uei = (org or {}).get("uei")
@@ -285,7 +285,7 @@ async def lookup_organization_uei(current_user: dict = Depends(require_admin)):
 
 
 @router.get("/me/members")
-async def get_organization_members(current_user: dict = Depends(require_admin)):
+def get_organization_members(current_user: dict = Depends(require_admin)):
     """List all members of the organization (admin only)."""
     members = get_organization_crud().get_members(current_user["organization_id"])
     for member in members:
@@ -296,7 +296,7 @@ async def get_organization_members(current_user: dict = Depends(require_admin)):
 
 
 @router.get("/me/stats")
-async def get_organization_stats(current_user: dict = Depends(require_admin)):
+def get_organization_stats(current_user: dict = Depends(require_admin)):
     """Member + pending-invitation counts (admin only)."""
     db = get_mongodb_client().get_database()
     org_id = current_user["organization_id"]
@@ -314,7 +314,7 @@ async def get_organization_stats(current_user: dict = Depends(require_admin)):
 
 
 @router.post("/members/{user_id}/promote")
-async def promote_member_to_admin(user_id: str, current_user: dict = Depends(require_admin)):
+def promote_member_to_admin(user_id: str, current_user: dict = Depends(require_admin)):
     """Promote an active member to admin (admin only)."""
     target = _find_target(user_id)
     if not target:
@@ -338,7 +338,7 @@ async def promote_member_to_admin(user_id: str, current_user: dict = Depends(req
 
 
 @router.post("/members/{user_id}/demote")
-async def demote_member_to_user(user_id: str, current_user: dict = Depends(require_admin)):
+def demote_member_to_user(user_id: str, current_user: dict = Depends(require_admin)):
     """Demote an admin back to a regular member (admin only).
 
     Blocked if the target is the org's only remaining admin (would orphan the org),
@@ -371,7 +371,7 @@ async def demote_member_to_user(user_id: str, current_user: dict = Depends(requi
 
 
 @router.delete("/members/{user_id}")
-async def remove_organization_member(user_id: str, current_user: dict = Depends(require_admin)):
+def remove_organization_member(user_id: str, current_user: dict = Depends(require_admin)):
     """Remove a member from the organization (admin only, soft delete).
 
     Cannot remove yourself, someone outside your org, or the last remaining admin.

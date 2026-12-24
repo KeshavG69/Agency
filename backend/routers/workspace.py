@@ -19,7 +19,7 @@ class SwitchOrganizationRequest(BaseModel):
 
 
 @router.get("/organizations")
-async def get_user_organizations(current_user: dict = Depends(get_current_user)):
+def get_user_organizations(current_user: dict = Depends(get_current_user)):
     """
     Get all organizations the current user belongs to.
     
@@ -62,7 +62,7 @@ async def get_user_organizations(current_user: dict = Depends(get_current_user))
 
 
 @router.post("/switch")
-async def switch_organization(
+def switch_organization(
     switch_data: SwitchOrganizationRequest,
     current_user: dict = Depends(get_current_user)
 ):

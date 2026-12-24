@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import axios from 'axios';
+import apiClient from '@/lib/api/client';
 import { User, LoginCredentials, SignupData } from '@/lib/types';
 import { authApi } from '@/lib/api/auth';
 import { useConnectionStore } from '@/lib/stores/connectionStore';
@@ -20,6 +22,25 @@ function authErrorMessage(error: any, fallback: string): string {
   return fallback;
 }
 
+/**
+ * Trade the refresh token for new tokens. "denied" means the server refused it (the session is
+ * really over); "unreachable" means the server did not answer, which says nothing about the
+ * session. A bare axios call, so the API client's own 401 handling does not run on top of this.
+ */
+async function refreshTokens(): Promise<'ok' | 'denied' | 'unreachable'> {
+  const refreshToken = typeof window !== 'undefined' ? localStorage.getItem('refresh_token') : null;
+  if (!refreshToken) return 'denied';
+  try {
+    const res = await axios.post(`${apiClient.defaults.baseURL}/api/auth/refresh`, { refresh_token: refreshToken });
+    localStorage.setItem('access_token', res.data.access_token);
+    localStorage.setItem('refresh_token', res.data.refresh_token);
+    return 'ok';
+  } catch (error: any) {
+    const status: number | undefined = error?.response?.status;
+    return status !== undefined && status < 500 ? 'denied' : 'unreachable';
+  }
+}
+
 interface SignupResult {
   email: string;
   message: string;
@@ -31,6 +52,8 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
   isInitializing: boolean;
+  // The server is not answering (restarting, or the network dropped). Not a sign-out.
+  serverUnreachable: boolean;
 
   // Actions
   login: (
@@ -50,6 +73,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: false,
   error: null,
   isInitializing: true,
+  serverUnreachable: false,
 
   login: async (credentials) => {
     try {
@@ -113,15 +137,40 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   fetchUser: async () => {
-    try {
-      const user = await authApi.getCurrentUser();
-      set({ user });
-    } catch (error: any) {
-      // 401 just means not authenticated — expected, don't log it.
-      if (error?.response?.status !== 401) {
-        console.error('Failed to fetch user:', error);
+    // Only the server saying "you are not signed in" signs a person out. A server that is
+    // restarting, a dropped connection or a 5xx is not that: the tokens are still good, so keep
+    // trying until it answers. (It used to sign people out on any failed request.)
+    const wait = (attempt: number) => new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 8000)));
+    let refreshed = false;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const user = await authApi.getCurrentUser();
+        set({ user, serverUnreachable: false });
+        return;
+      } catch (error: any) {
+        const status: number | undefined = error?.response?.status;
+        if (status === 401 && !refreshed) {
+          // The access token lasts 30 minutes. Before giving up, trade the refresh token for a
+          // new one, the same way every other request does.
+          const got = await refreshTokens();
+          if (got === 'ok') {
+            refreshed = true;
+            continue;
+          }
+          if (got === 'unreachable') {
+            set({ serverUnreachable: true });
+            await wait(attempt);
+            continue;
+          }
+        }
+        if (status !== undefined && status < 500) {
+          if (status !== 401) console.error('Failed to fetch user:', error);
+          set({ user: null, serverUnreachable: false });
+          return;
+        }
+        set({ serverUnreachable: true });
+        await wait(attempt);
       }
-      set({ user: null });
     }
   },
 

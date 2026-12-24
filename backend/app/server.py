@@ -36,16 +36,23 @@ from routers import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure DB indexes exist (idempotent) so reads stay fast.
-    try:
-        from auth.database import get_mongodb_client
-        from utils.db_indexes import ensure_indexes
+    # Ensure DB indexes exist (idempotent) so reads stay fast. On its own thread: run inline it
+    # held the server back from answering anything until the database replied, which on a slow
+    # database day was most of a minute after every restart.
+    def _indexes() -> None:
+        try:
+            from auth.database import get_mongodb_client
+            from utils.db_indexes import ensure_indexes
 
-        ensure_indexes(get_mongodb_client().get_database())
-    except Exception as exc:  # noqa: BLE001 — never block startup on index creation
-        import logging
+            ensure_indexes(get_mongodb_client().get_database())
+        except Exception as exc:  # noqa: BLE001 — never fail startup on index creation
+            import logging
 
-        logging.getLogger(__name__).warning("ensure_indexes on startup failed: %s", exc)
+            logging.getLogger(__name__).warning("ensure_indexes on startup failed: %s", exc)
+
+    import threading
+
+    threading.Thread(target=_indexes, name="ensure-indexes", daemon=True).start()
 
     _warm_graph_connections()
     yield
