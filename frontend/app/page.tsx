@@ -200,7 +200,7 @@ const BOARD_STATUSES = new Set(["all", "new", "Watch", "Bid", "No-Bid"]);
 // splash; if there's no session we bounce to /auth/login. Console only mounts
 // (and only fires its data loads) once we have an authenticated user.
 export default function Page() {
-  const { user, isInitializing } = useAuthStore();
+  const { user, isInitializing, serverUnreachable } = useAuthStore();
 
   useEffect(() => {
     if (!isInitializing && !user && typeof window !== "undefined") {
@@ -215,7 +215,11 @@ export default function Page() {
           Collecct<span style={{ color: "var(--accent-2)" }}>.</span>
         </div>
         <div style={{ fontFamily: "var(--font-sans)", fontSize: 14, color: "var(--muted)" }}>
-          {isInitializing ? "Signing you in…" : "Redirecting to sign in…"}
+          {serverUnreachable
+            ? "Can't reach Collecct right now. Trying again…"
+            : isInitializing
+              ? "Signing you in…"
+              : "Redirecting to sign in…"}
         </div>
       </div>
     );

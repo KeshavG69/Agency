@@ -31,7 +31,21 @@ def mongo_client() -> MongoClient:
     if _client is None:
         with _lock:
             if _client is None:
-                _client = MongoClient(settings.MONGODB_URL)
+                # Limits on every wait. pymongo's defaults wait forever on a socket the network
+                # dropped without telling us (the hosted database sits behind a proxy that
+                # closes idle connections), which is how one request, or a background job,
+                # hung for good. With these a dead connection fails within a minute and the
+                # driver's own retry gets a fresh one.
+                _client = MongoClient(
+                    settings.MONGODB_URL,
+                    serverSelectionTimeoutMS=15_000,  # how long to look for a reachable server
+                    connectTimeoutMS=10_000,          # how long to open a connection
+                    socketTimeoutMS=45_000,           # how long to wait for one answer
+                    maxIdleTimeMS=60_000,             # retire idle connections before the proxy drops them
+                    waitQueueTimeoutMS=20_000,        # how long to wait for a free connection
+                    maxPoolSize=50,
+                    retryReads=True, retryWrites=True,
+                )
     return _client
 
 

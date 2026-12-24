@@ -18,7 +18,11 @@ logger = logging.getLogger(__name__)
 security = HTTPBearer()
 
 
-async def get_current_user(
+# A plain function on purpose, not `async`: it reads the database, and almost every request
+# passes through it. As a coroutine that read ran on the server's one event loop, so a single
+# slow database answer froze every request at once (even pages that need no login). FastAPI runs
+# a plain dependency on a worker thread, so a slow read delays only its own request.
+def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ) -> dict:
     """
@@ -145,7 +149,7 @@ async def get_current_user(
         )
 
 
-async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     """
     Require admin role for endpoint access.
 
@@ -167,7 +171,7 @@ async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     return current_user
 
 
-async def get_current_user_id(
+def get_current_user_id(
     current_user: dict = Depends(get_current_user)
 ) -> ObjectId:
     """
@@ -184,7 +188,7 @@ async def get_current_user_id(
     return current_user["_id"]
 
 
-async def get_current_organization_id(
+def get_current_organization_id(
     current_user: dict = Depends(get_current_user)
 ) -> ObjectId:
     """

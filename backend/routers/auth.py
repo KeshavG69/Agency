@@ -76,7 +76,7 @@ class UpdateProfileRequest(BaseModel):
 
 
 @router.post("/signup")
-async def signup(user_data: UserSignup):
+def signup(user_data: UserSignup):
     """
     Register a new user and send email verification
 
@@ -373,7 +373,7 @@ async def google_login(
 
 
 @router.post("/microsoft/login-url")
-async def microsoft_login_url(body: MicrosoftLoginUrlRequest):
+def microsoft_login_url(body: MicrosoftLoginUrlRequest):
     """
     Start "Sign in with Microsoft" — returns the URL to redirect the browser to.
 
@@ -597,7 +597,7 @@ async def _accept_invitation_via_microsoft(profile, invite_token: str, request: 
 
 
 @router.get("/me")
-async def get_current_user_info(current_user: dict = Depends(get_current_user_from_deps)):
+def get_current_user_info(current_user: dict = Depends(get_current_user_from_deps)):
     """
     Get current authenticated user information including onboarding progress
 
@@ -849,7 +849,7 @@ async def verify_email(verify_data: VerifyEmailRequest, request: Request):
 
 
 @router.post("/resend-verification")
-async def resend_verification(resend_data: ResendVerificationRequest):
+def resend_verification(resend_data: ResendVerificationRequest):
     """
     Resend verification email to unverified user (public endpoint)
 
@@ -890,7 +890,7 @@ async def resend_verification(resend_data: ResendVerificationRequest):
 
 
 @router.post("/forgot-password")
-async def forgot_password(request_data: ForgotPasswordRequest):
+def forgot_password(request_data: ForgotPasswordRequest):
     """
     Request password reset email (public endpoint)
 
@@ -934,7 +934,7 @@ async def forgot_password(request_data: ForgotPasswordRequest):
 
 
 @router.post("/reset-password")
-async def reset_password(reset_data: ResetPasswordRequest):
+def reset_password(reset_data: ResetPasswordRequest):
     """
     Reset password using token from email (public endpoint)
 
@@ -971,7 +971,7 @@ async def reset_password(reset_data: ResetPasswordRequest):
 
 
 @router.post("/change-password")
-async def change_password(
+def change_password(
     change_data: ChangePasswordRequest,
     current_user: dict = Depends(get_current_user_from_deps)
 ):
@@ -1061,7 +1061,7 @@ async def change_password(
 
 
 @router.put("/profile")
-async def update_profile(
+def update_profile(
     profile_data: UpdateProfileRequest,
     current_user: dict = Depends(get_current_user_from_deps)
 ):
