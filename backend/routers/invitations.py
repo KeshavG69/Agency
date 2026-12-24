@@ -463,15 +463,20 @@ async def accept_invitation(accept_data: AcceptInvitationRequest):
             mongodb = get_mongodb_client()
             proposals_collection = mongodb.get_database()["proposals"]
 
+            oids = []
             for proposal_id in invitation["proposal_ids"]:
                 try:
-                    prop_oid = ObjectId(proposal_id)
-                    proposals_collection.update_one(
-                        {"_id": prop_oid, "organization_id": invitation["organization_id"]},
+                    oids.append(ObjectId(proposal_id))
+                except Exception as e:
+                    print(f"Warning: Could not grant access to proposal {proposal_id}: {e}")
+            if oids:
+                try:  # one update for all of them
+                    proposals_collection.update_many(
+                        {"_id": {"$in": oids}, "organization_id": invitation["organization_id"]},
                         {"$addToSet": {"shared_with": str(user_id)}}
                     )
                 except Exception as e:
-                    print(f"Warning: Could not grant access to proposal {proposal_id}: {e}")
+                    print(f"Warning: Could not grant access to the invited proposals: {e}")
 
         # Generate authentication tokens
         access_token = create_access_token(

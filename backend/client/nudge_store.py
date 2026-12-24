@@ -123,6 +123,18 @@ class NudgeStore:
             for r in rows if r.get("dedupe_key")
         }
 
+    def refresh_signals_many(self, updates: list[tuple[str, dict]]) -> int:
+        """refresh_signals for many open nudges in one bulk write. `updates` is (dedupe_key, signals)."""
+        from pymongo import UpdateOne
+
+        allowed = ("corr_count", "days_since", "overdue_by", "reason", "last_subject", "last_contact")
+        now, ops = _utc_now(), []
+        for key, signals in updates:
+            fields = {k: signals[k] for k in allowed if k in signals}
+            if fields:
+                ops.append(UpdateOne({"dedupe_key": key, "status": OPEN}, {"$set": {**fields, "updated_at": now}}))
+        return self.nudges.bulk_write(ops, ordered=False).modified_count if ops else 0
+
     def refresh_signals(self, dedupe_key: str, signals: dict) -> bool:
         """Update ONLY the cadence numbers on an open nudge — not the draft.
 

@@ -43,12 +43,10 @@ def get_user_organizations(current_user: dict = Depends(get_current_user)):
         }]
     
     result = []
-    for org_membership in organizations_data:
-        # Only show active organizations
-        if org_membership.get("status") != "active":
-            continue
-
-        org = orgs_collection.find_one({"_id": org_membership["organization_id"]})
+    active = [m for m in organizations_data if m.get("status") == "active"]  # only active ones are shown
+    found = {o["_id"]: o for o in orgs_collection.find({"_id": {"$in": [m["organization_id"] for m in active]}})}
+    for org_membership in active:
+        org = found.get(org_membership["organization_id"])  # one query above, not one per organisation
         if org:
             result.append({
                 "id": str(org["_id"]),

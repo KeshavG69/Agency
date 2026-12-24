@@ -19,8 +19,9 @@ def notify_assignment_task(
     db = get_mongodb_client().get_database()
     svc = EmailService()
     sent = 0
+    users = {u["_id"]: u for u in db["users"].find({"_id": {"$in": list(user_ids)}})}  # one query
     for uid in user_ids:
-        user = db["users"].find_one({"_id": uid})
+        user = users.get(uid)
         if not user or not user.get("email"):
             continue
         try:

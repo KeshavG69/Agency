@@ -175,8 +175,10 @@ def sweep_relationships_for_employee(self, employee_email: str, organization_id:
     # do, whatever we know about them (see GOVERNMENT_TLDS).
     selected: list[tuple[str, dict, dict]] = []  # (kind, signal_row, personal_facts)
     gov_personal_withheld = 0
+    # Everyone's personal facts in one query, not one query per contact going cold.
+    personal = facts.personal_facts_many(org, [r["email"] for r in cold])
     for row in cold:
-        pf = _fact_values(facts.personal_facts(org, row["email"]))
+        pf = _fact_values(personal.get((row["email"] or "").strip().lower()) or {})
         if pf and _is_government(row["email"]):
             gov_personal_withheld += 1
             selected.append(("relationship_touch", row, {}))
@@ -216,6 +218,7 @@ def sweep_relationships_for_employee(self, employee_email: str, organization_id:
     # left on Today saying "quiet 95 days" about someone who wrote yesterday.
     live_keys: set[str] = set()
     to_draft: list[tuple[str, dict, dict, str]] = []
+    to_refresh: list[tuple[str, dict]] = []
 
     # Pass A — classify everything against what we already hold, WITHOUT paying for a model.
     for kind, row, pf in selected:
@@ -235,7 +238,7 @@ def sweep_relationships_for_employee(self, employee_email: str, organization_id:
                                  row.get("overdue_by"), existing_row.get("hook"),
                                  row.get("last_subject"), row.get("last_contact"))
                 # Same nudge, one day older: refresh the numbers, keep the message.
-                nudges.refresh_signals(key, {
+                to_refresh.append((key, {
                     "corr_count": int(row.get("corr_count") or 0),
                     "days_since": row.get("days_since"),
                     "overdue_by": row.get("overdue_by"),
@@ -243,12 +246,14 @@ def sweep_relationships_for_employee(self, employee_email: str, organization_id:
                     "last_subject": row.get("last_subject"),
                     "last_contact": (str(row.get("last_contact"))[:10]
                                      if row.get("last_contact") else None),
-                })
+                }))
                 refreshed += 1
             else:
                 skipped_decided += 1
             continue
         to_draft.append((kind, row, pf, key))
+    if to_refresh:  # one bulk write for the day's refreshed numbers, not one update per nudge
+        nudges.refresh_signals_many(to_refresh)
 
     # Pass B — only NEW nudges cost a model call, and only now is the cap applied, so a day's
     # budget is spent on contacts the rep has not already dealt with.
@@ -339,12 +344,10 @@ def sweep_relationships_for_employee(self, employee_email: str, organization_id:
     expired = nudges.close_open_by_ref(org, stale_ids) if stale_ids else 0
     if expired:
         # Their Today cards must go too, or the card outlives the nudge behind it.
-        crm = get_crm_store()
-        for nid in stale_ids:
-            try:
-                crm.close_action_by_ref(org, nid, status="expired")
-            except Exception as exc:  # noqa: BLE001 — the nudge is already retired
-                logger.warning("Relationship sweep: could not close card for %s: %s", nid, exc)
+        try:  # one update for all of them
+            get_crm_store().close_actions_by_refs(org, stale_ids, status="expired")
+        except Exception as exc:  # noqa: BLE001 — the nudges are already retired
+            logger.warning("Relationship sweep: could not close %d card(s): %s", len(stale_ids), exc)
 
     logger.info(
         "Relationship sweep for %s (cadence %dd/%dd, lapse %dd): %d in network, %d selected, %d new nudges, %d refreshed, "

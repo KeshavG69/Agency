@@ -46,14 +46,11 @@ def draft_outreach_task(self, opp: dict, employee_email: str | None = None) -> d
     crm.set_outreach_drafts(opp["id"], out)
     # Log each draft for collision detection (best-effort).
     if employee_email and opp.get("organization_id"):
-        for d in out:
-            try:
-                crm.log_outreach(
-                    str(opp["organization_id"]), d.get("to"), employee_email, "drafted",
-                    opp.get("id"), opp.get("title"),
-                )
-            except Exception:  # noqa: BLE001
-                pass
+        try:  # one insert for all the drafts
+            crm.log_outreach_many(str(opp["organization_id"]), [d.get("to") for d in out], employee_email,
+                                  "drafted", opp.get("id"), opp.get("title"))
+        except Exception:  # noqa: BLE001
+            pass
     # Nothing is sent here — these are drafts a human still has to click Send on. Record
     # what was produced, and flag a short count: a contact the agent silently skipped is
     # otherwise indistinguishable from one it never had.

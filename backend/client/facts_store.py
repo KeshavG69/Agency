@@ -458,6 +458,20 @@ class FactsStore:
         )
         return {r["field"]: r["value"] for r in rows}
 
+    def personal_facts_many(self, organization_id: str, emails: Sequence[str]) -> dict[str, dict[str, list[dict]]]:
+        """personal_facts for many contacts in one query: {email: what personal_facts returns}.
+        A contact with none is absent."""
+        want = sorted({(e or "").strip().lower() for e in emails if (e or "").strip()})
+        out: dict[str, dict[str, list[dict]]] = {}
+        for n in range(0, len(want), 500):
+            rows = self.facts.find({
+                "organization_id": (organization_id or "").strip(), "email": {"$in": want[n:n + 500]},
+                "status": APPLIED, "field": {"$in": list(PERSONAL_FACT_FIELDS)},
+            }).sort("updated_at", -1)
+            for r in rows:
+                out.setdefault(r["email"], {}).setdefault(r["field"], []).append(self._personal_row(r))
+        return out
+
     def personal_facts(self, organization_id: str, email: str) -> dict[str, list[dict]]:
         """Applied PERSONAL facts for one contact, grouped by field.
 
@@ -476,15 +490,13 @@ class FactsStore:
         ).sort("updated_at", -1)
         out: dict[str, list[dict]] = {}
         for r in rows:
-            out.setdefault(r["field"], []).append(
-                {
-                    "id": str(r["_id"]),
-                    "value": r.get("value"),
-                    "decided_by": r.get("decided_by"),
-                    "updated_at": r.get("updated_at"),
-                }
-            )
+            out.setdefault(r["field"], []).append(self._personal_row(r))
         return out
+
+    @staticmethod
+    def _personal_row(r: dict) -> dict:
+        return {"id": str(r["_id"]), "value": r.get("value"), "decided_by": r.get("decided_by"),
+                "updated_at": r.get("updated_at")}
 
     def suggestions(self, organization_id: str, email: str) -> list[dict]:
         """Open suggestions for one contact — what a rep is asked to settle."""

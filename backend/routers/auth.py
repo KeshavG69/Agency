@@ -571,14 +571,20 @@ async def _accept_invitation_via_microsoft(profile, invite_token: str, request: 
         from bson import ObjectId
         from auth.database import get_mongodb_client
         proposals_collection = get_mongodb_client().get_database()["proposals"]
+        oids = []
         for proposal_id in invitation["proposal_ids"]:
             try:
-                proposals_collection.update_one(
-                    {"_id": ObjectId(proposal_id), "organization_id": invitation["organization_id"]},
-                    {"$addToSet": {"shared_with": str(user_id)}},
-                )
+                oids.append(ObjectId(proposal_id))
             except Exception as e:  # noqa: BLE001 — best-effort, matches the password-accept path
                 print(f"Warning: Could not grant access to proposal {proposal_id}: {e}")
+        if oids:
+            try:  # one update for all of them
+                proposals_collection.update_many(
+                    {"_id": {"$in": oids}, "organization_id": invitation["organization_id"]},
+                    {"$addToSet": {"shared_with": str(user_id)}},
+                )
+            except Exception as e:  # noqa: BLE001
+                print(f"Warning: Could not grant access to the invited proposals: {e}")
 
     access_token = create_access_token(data={"sub": user["email"]}, expires_delta=timedelta(minutes=30))
     refresh_token = await create_refresh_token(
