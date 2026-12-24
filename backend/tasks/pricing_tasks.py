@@ -233,9 +233,14 @@ def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> 
         if not summary.get("ready"):
             raise priceiq.PriceIQError("PriceIQ finished but has no price to read yet. Try again in a minute.")
         fields = result_fields(summary, proposal_id)
+        fields["file_note"] = None  # an earlier run's "workbook couldn't be fetched" must not outlive a run that fetches it
 
         # The workbook goes in the bid's Response folder with everything else, and on the line.
         try:
+            # The workbook is part of PriceIQ's advanced analysis, which is paid for separately
+            # (the person saw both charges as one total before starting). Bought here, once.
+            note("Running PriceIQ's advanced analysis")
+            fields["advanced"] = priceiq.advanced(organization_id, proposal_id)
             book = priceiq.workbook(organization_id, proposal_id)
             row = store.get(organization_id, opportunity_id) or {}
             item = line() or item
@@ -250,7 +255,8 @@ def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> 
         except bid_files.NoSharePoint as exc:
             fields["file_note"] = str(exc)
         except priceiq.PriceIQError as exc:
-            fields["file_note"] = f"The price is in, but the workbook couldn't be fetched. {exc}"
+            fields["file_note"] = (str(exc) if str(exc) == priceiq.ADVANCED_UNPAID
+                                   else f"The price is in, but the workbook couldn't be fetched. {exc}")
 
         store.edit_item(organization_id, opportunity_id, item_id,
                         {f"pricing.{k}": v for k, v in {**fields, "stage": None}.items()})

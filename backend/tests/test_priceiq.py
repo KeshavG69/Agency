@@ -81,3 +81,52 @@ def test_no_priceiq_connection_means_the_build_just_writes(monkeypatch):
     assert pricing_tasks.price_with_build("org", "opp", "a@b.c") is None
     monkeypatch.setattr(priceiq, "connection", lambda org: (_ for _ in ()).throw(RuntimeError("down")))
     assert pricing_tasks.price_with_build("org", "opp", "a@b.c") is None
+
+
+def test_the_cost_shown_is_the_proposal_plus_the_advanced_analysis(monkeypatch):
+    from client import priceiq
+
+    class R:
+        def __init__(self, body): self._b = body
+        def json(self): return self._b
+
+    monkeypatch.setattr(priceiq, "_key", lambda org: "piq_x")
+    both = {"can_create_proposals": True, "has_payment_method": True, "free_proposal_available": False,
+            "basic_price_cents": 10000, "advanced_price_cents": 25000}
+    monkeypatch.setattr(priceiq, "_call", lambda *a, **k: R(both))
+    q = priceiq.quote("org")
+    assert q["price_usd"] == 350.0 and q["basic_usd"] == 100.0 and q["advanced_usd"] == 250.0
+
+    monkeypatch.setattr(priceiq, "_call", lambda *a, **k: R({**both, "advanced_price_cents": None}))
+    assert priceiq.quote("org")["price_usd"] == 100.0          # an older PriceIQ: no advanced step
+
+    monkeypatch.setattr(priceiq, "_call", lambda *a, **k: R({**both, "free_proposal_available": True}))
+    q = priceiq.quote("org")
+    assert q["free"] and q["price_usd"] is None and q["advanced_usd"] is None
+
+
+def test_advanced_analysis_is_bought_before_the_workbook_and_a_declined_card_is_said_plainly(monkeypatch):
+    import pytest
+    from client import priceiq
+
+    class R:
+        def __init__(self, code): self.status_code = code
+
+    monkeypatch.setattr(priceiq, "_key", lambda org: "piq_x")
+    seen = {}
+
+    def call(method, path, key, **kw):
+        seen.update(method=method, path=path, passes=kw.get("passes"))
+        return R(seen["code"])
+
+    monkeypatch.setattr(priceiq, "_call", call)
+    seen["code"] = 200
+    assert priceiq.advanced("org", "p1") is True
+    assert seen["method"] == "POST" and seen["path"] == "/api/proposals/p1/advanced"
+    for code in (403, 404, 405):                                # an older PriceIQ has no such route
+        seen["code"] = code
+        assert priceiq.advanced("org", "p1") is False
+    seen["code"] = 402
+    with pytest.raises(priceiq.PriceIQError) as e:
+        priceiq.advanced("org", "p1")
+    assert str(e.value) == priceiq.ADVANCED_UNPAID

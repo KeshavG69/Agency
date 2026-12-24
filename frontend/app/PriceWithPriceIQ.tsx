@@ -114,7 +114,11 @@ export default function PriceWithPriceIQ({
                   : quote.free
                     ? "This one is free: it uses your PriceIQ organisation's free proposal."
                     : quote.price_usd != null
-                      ? `PriceIQ will charge your organisation's saved card ${usd(quote.price_usd)} for this proposal.`
+                      ? `PriceIQ will charge your organisation's saved card ${usd(quote.price_usd)} for this proposal${
+                          quote.advanced_usd && quote.basic_usd != null
+                            ? `: ${usd(quote.basic_usd)} for the price and ${usd(quote.advanced_usd)} for the advanced analysis that includes the Excel workbook`
+                            : ""
+                        }.`
                       : "PriceIQ will charge your organisation's saved card its standard fee for this proposal."}{" "}
                 {quote.can_price &&
                   (quote.files_chosen && quote.files?.length

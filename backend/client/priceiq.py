@@ -68,7 +68,9 @@ def _key(organization_id: str) -> str:
     return key
 
 
-def _call(method: str, path: str, key: str, *, timeout: float = 60, **kw) -> httpx.Response:
+def _call(method: str, path: str, key: str, *, timeout: float = 60, passes: tuple[int, ...] = (),
+          **kw) -> httpx.Response:
+    """`passes`: error statuses handed back to the caller instead of raised."""
     if not settings.PRICEIQ_API_URL:
         raise PriceIQError(NOT_SET_UP)
     try:
@@ -77,6 +79,8 @@ def _call(method: str, path: str, key: str, *, timeout: float = 60, **kw) -> htt
     except httpx.HTTPError as exc:
         logger.warning("PriceIQ %s %s failed: %s", method, path, type(exc).__name__)
         raise PriceIQError(UNREACHABLE) from exc
+    if r.status_code in passes:
+        return r
     if r.status_code == 401:
         raise PriceIQError(REJECTED)
     if r.status_code == 402:
@@ -113,9 +117,16 @@ def quote(organization_id: str) -> dict:
     b = _call("GET", "/api/billing/status", _key(organization_id)).json()
     free = bool(b.get("free_proposal_available"))
     cents = b.get("basic_price_cents")
+    # The workbook comes with PriceIQ's advanced analysis, a second charge, so the cost of
+    # pricing a bid here is both. (A PriceIQ that doesn't state an advanced price is an older
+    # one whose workbook needs no advanced analysis: then the cost is the basic price alone.)
+    more = b.get("advanced_price_cents")
+    total = None if free or cents is None else round((cents + (more or 0)) / 100, 2)
     return {"free": free, "can_price": bool(b.get("can_create_proposals")),
             "has_payment_method": bool(b.get("has_payment_method")),
-            "price_usd": None if free or cents is None else round(cents / 100, 2)}
+            "price_usd": total,
+            "basic_usd": None if free or cents is None else round(cents / 100, 2),
+            "advanced_usd": None if free or not more else round(more / 100, 2)}
 
 
 def upload(organization_id: str, name: str, solicitation_number: Optional[str], filename: str, content: bytes) -> str:
@@ -136,6 +147,22 @@ def status(organization_id: str, proposal_id: str) -> dict:
 
 def summary(organization_id: str, proposal_id: str) -> dict:
     return _call("GET", f"/api/proposals/{proposal_id}/summary", _key(organization_id)).json()
+
+
+ADVANCED_UNPAID = ("The price is in, but PriceIQ couldn't charge for the advanced analysis that the workbook "
+                   "needs. Check the card in PriceIQ's billing settings. You can also open the proposal in "
+                   "PriceIQ and run Advanced Analysis there.")
+
+
+def advanced(organization_id: str, proposal_id: str) -> bool:
+    """Buy PriceIQ's advanced analysis for a priced proposal: the step that unlocks its workbook.
+    PriceIQ charges once per proposal however often this is called, so a rerun is safe.
+    False when this PriceIQ has no such step (an older one, whose workbook needs none)."""
+    r = _call("POST", f"/api/proposals/{proposal_id}/advanced", _key(organization_id), timeout=120,
+              passes=(402, 403, 404, 405))
+    if r.status_code == 402:
+        raise PriceIQError(ADVANCED_UNPAID)
+    return r.status_code < 400
 
 
 def workbook(organization_id: str, proposal_id: str) -> bytes:

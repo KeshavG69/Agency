@@ -17,7 +17,9 @@ export interface PriceIQQuote {
   free: boolean;
   can_price: boolean;
   has_payment_method: boolean;
-  price_usd: number | null;
+  price_usd: number | null; // everything PriceIQ will charge: the proposal plus advanced analysis
+  basic_usd?: number | null;
+  advanced_usd?: number | null; // the advanced analysis that includes the Excel workbook
   files?: string[]; // the solicitation files PriceIQ will be sent
   files_chosen?: boolean; // true when the build picked them; false = everything that was read
   files_why?: string;
