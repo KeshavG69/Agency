@@ -94,7 +94,9 @@ Reply with ONLY a JSON object matching this schema (no prose, no code fences):
 def build_library_agent() -> Agent:
     return Agent(
         name="Library",
-        model=get_chat_llm_agno(model=settings.LIBRARY_MODEL),
+        # Light thinking and a larger reply budget: on a long proposal the model otherwise spent
+        # the whole default budget thinking and returned no answer at all.
+        model=get_chat_llm_agno(model=settings.LIBRARY_MODEL, max_tokens=24000, reasoning_effort="low"),
         instructions=_instructions(),
     )
 
