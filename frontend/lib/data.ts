@@ -589,7 +589,8 @@ export interface ProposalRequirements {
   pass_fail_rules?: { rule: string; source_ref?: string | null; quote?: string; verified: boolean }[];
   prohibited?: string[];
   items: RequirementItem[];
-  files?: { read: string[]; not_read: string[]; from_summary: boolean; truncated: boolean;
+  // `older`: superseded versions set aside, each with the file that replaced it
+  files?: { read: string[]; not_read: string[]; older?: string[]; from_summary: boolean; truncated: boolean;
     number_missing?: string; numbers_found?: string[] }; // typed number not in the attached files
   approved_by?: string | null;
   approved_at?: string | null;

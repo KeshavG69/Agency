@@ -2,6 +2,8 @@
 import logging
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -13,6 +15,9 @@ from client.requirements_store import get_requirements_store
 logger = logging.getLogger(__name__)
 
 QUEUED, WRITING, WRITTEN, FAILED = "queued", "writing", "written", "failed"
+
+# Progress notes and the "still working" stamp: written to the database off the writer's thread.
+_side_writes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="writer-notes")
 
 
 def _now() -> datetime:
@@ -138,7 +143,25 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
 
     # `gen_at` is the heartbeat the checklist reads to tell a slow write from a dead one
     # (requirements_store.expire_stuck): stamped as each long stage starts.
-    beat = lambda: store.edit_item(organization_id, opportunity_id, item_id, {"gen_at": _now()})  # noqa: E731
+    # Best effort, and at most once every 20 seconds. It runs inside the writer's tool calls,
+    # so a database that is slow or drops the connection must never fail a step or hold it up:
+    # on a slow-database day every step waited on this write, a document took half an hour, and
+    # the model's five-minute cache expired between steps, so each one paid full price again.
+    _last_beat = [0.0]
+
+    def beat() -> None:
+        if time.time() - _last_beat[0] < 20:
+            return
+        _last_beat[0] = time.time()
+
+        def stamp() -> None:
+            try:
+                store.edit_item(organization_id, opportunity_id, item_id, {"gen_at": _now()})
+            except Exception:  # noqa: BLE001
+                logger.warning("Proposal: couldn't stamp progress for %s", item_id)
+
+        _side_writes.submit(stamp)
+
     store.edit_item(organization_id, opportunity_id, item_id, {"gen_status": WRITING, "gen_at": _now()})
     say = _narrator(organization_id, opportunity_id, item_id)
     try:
@@ -296,11 +319,16 @@ def _narrator(organization_id: str, opportunity_id: str, item_id: str):
 
     thread = get_writer_thread_store()
 
-    def say(role: str, text: str) -> None:
+    def post(role: str, text: str) -> None:
         try:
             thread.add(organization_id, opportunity_id, item_id, role, text)
         except Exception:  # noqa: BLE001
             logger.warning("Writer chat: couldn't post a %s message for %s", role, item_id)
+
+    def say(role: str, text: str) -> None:
+        # Off the writer's own thread: these lines are posted from inside its tool calls, and a
+        # slow database must not hold a step up (see `beat`). One worker, so they stay in order.
+        _side_writes.submit(post, role, text)
 
     return say
 

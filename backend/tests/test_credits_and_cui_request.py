@@ -14,6 +14,15 @@ REAL = [
 ]
 
 
+def test_anthropics_own_credit_error_is_recognised():
+    # Called directly, Anthropic answers 400, not 402 (deployed DHS build, 2026-12-24): four
+    # documents were marked "Couldn't write this document. Try again." when no retry could help.
+    msg = ("The writer's run failed: Error code: 400 - {'type': 'error', 'error': {'type': "
+           "'invalid_request_error', 'message': 'Your credit balance is too low to access the Anthropic "
+           "API. Please go to Plans & Billing to upgrade or purchase credits.'}}")
+    assert out_of_credits(RuntimeError(msg))
+
+
 @pytest.mark.parametrize("msg", REAL)
 def test_real_openrouter_credit_errors_are_recognised(msg):
     assert out_of_credits(RuntimeError(msg))

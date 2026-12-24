@@ -739,6 +739,19 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
           {r.files!.not_read.length > 0 && ` Not read: ${r.files!.not_read.join(", ")}.`}
         </p>
       )}
+      {(r.files?.older ?? []).length > 0 && (
+        <details className="req-muted req-sources">
+          <summary>
+            {r.files!.older!.length} older version{r.files!.older!.length > 1 ? "s" : ""} set aside, because a newer
+            file replaced {r.files!.older!.length > 1 ? "them" : "it"}
+          </summary>
+          <ul className="req-list">
+            {r.files!.older!.map((o, i) => (
+              <li key={i} className="req-muted">{o}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   );
 }
