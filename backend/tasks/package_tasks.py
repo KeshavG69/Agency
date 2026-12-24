@@ -139,6 +139,11 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
         # sync_package lists the package's documents first, in the order asked for. By position,
         # not by title: a line that was already on the checklist keeps its own title, so a lookup
         # by the plan's title silently left that document out of the build.
+        # The price is part of the package: with PriceIQ connected it is priced now, alongside
+        # the writing, from the files the reader of the rounds named. Nobody clicks anything.
+        from tasks.pricing_tasks import price_with_build
+
+        price_with_build(organization_id, opportunity_id, employee_email)
         mine = [i["id"] for i in (row.get("items") or [])[:len(wanted)]]
         by_id = {i["id"]: i for i in row.get("items") or []}
         written_from = dict(prev.get("written_from") or {})
@@ -151,16 +156,20 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             req.edit_item(organization_id, opportunity_id, item_id,
                           {"gen_status": QUEUED, "gen_error": None, "gen_at": _now()})
 
-        def write(item_id: str) -> None:
+        held: list[str] = []  # refused only because the other writers were holding the credit
+
+        def write(item_id: str, alone: bool = False) -> None:
             # Run here, not through the queue, so the task's own retry never happens: a failed
             # attempt is tried once more, and a document that still has no file is marked failed.
             # Left at "writing", the build would call itself ready with a document missing.
-            # Credit held by the other writers frees up as they finish, so that case gets more
-            # tries with a wait between them. (Six writers at once reserved more than the balance;
-            # two documents were refused and wrongly marked "out of credits".)
-            now, attempt, tries = None, 0, 2
-            while attempt < tries:
-                attempt += 1
+            #
+            # A request refused because the other writers hold the credit (six at once reserve
+            # more than a low balance) is NOT retried on a timer: the long documents hold that
+            # credit for longer than any sensible wait, and five timed retries still lost a
+            # one-page form (2026-12-24). It is put aside and written after the others are done
+            # (alone=True), when nothing holds credit and only an empty account can refuse it.
+            now, tied_up = None, False
+            for attempt in range(1, (3 if alone else 2) + 1):
                 tied_up = False
                 try:
                     write_item_task.run(opportunity_id, organization_id, item_id, employee_email)
@@ -179,10 +188,13 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
                     return
                 if now and now.get("gen_error") == OUT_OF_CREDITS:  # another try can't fix this
                     return
+                if tied_up and not alone:
+                    held.append(item_id)
+                    req.edit_item(organization_id, opportunity_id, item_id,
+                                  {"gen_status": QUEUED, "gen_error": None, "gen_at": _now()})
+                    return
                 if tied_up:
-                    tries = 5
-                    if attempt < tries:
-                        time.sleep(45 * attempt)
+                    time.sleep(30)  # a request that just ended can take a moment to release its hold
             if tied_up:
                 req.edit_item(organization_id, opportunity_id, item_id,
                               {"gen_status": FAILED, "gen_error": CREDIT_TIED_UP})
@@ -192,6 +204,10 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
 
         with ThreadPoolExecutor(max_workers=_WRITERS) as pool:
             list(pool.map(write, todo))
+        if held:
+            stage(f"Writing {len(held)} {'document' if len(held) == 1 else 'documents'} that had to wait for credit")
+            for item_id in held:  # one at a time: nothing else is holding credit now
+                write(item_id, alone=True)
         timings["write_all_documents"] = round(time.time() - t)
         row = req.get(organization_id, opportunity_id) or {}
 

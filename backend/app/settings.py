@@ -155,13 +155,14 @@ class Settings(BaseSettings):
     LIBRARY_MAX_FILE_MB: int = 40
 
     # Reading what a solicitation requires. Runs once per bid and misses are expensive (one
-    # missed form can disqualify an offer), so it reads the original files rather than a digest.
-    # Capped well under the model's context: at ~75k tokens of input GLM 5.3 Flash spent its whole
-    # output budget and returned nothing. Past the cap, utils/solicitation_files.py keeps the
-    # instruction passages rather than the first pages. This smaller cap is only for the agents
-    # on that model (the requirements checklist, the contract reader).
+    # missed form can disqualify an offer), so it reads the original files rather than a digest,
+    # and now the same whole text the plan and the writers get. It used to be cut to 160,000
+    # characters because GLM 5.3 Flash spent its whole output budget thinking on long input and
+    # returned nothing; with thinking set to low it reads 750,000 characters (160,000 tokens) in
+    # about 25 seconds for two cents (measured on DHS NCCS 2.0, 2026-12-24). The old cap made
+    # a 206,000-character package of four files say "very large and wasn't read in full".
     REQUIREMENTS_MODEL: str = DEFAULT_TEXT_MODEL
-    REQUIREMENTS_READ_CHARS: int = 160000
+    REQUIREMENTS_READ_CHARS: int = 750000
     # How much of a solicitation's text is kept for the bid: what the reader of the rounds, the
     # master plan and every writer are given (all on WRITER_MODEL, a 1M-token context). 750,000
     # characters is about 190,000 tokens (the user's call, 2026-12-24; it was 160,000 for
