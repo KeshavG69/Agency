@@ -313,15 +313,27 @@ def _bid_files(opp: dict) -> list[dict]:
     """The bid's own files (SAM.gov attachments, or what a person uploaded): name + how to fetch."""
     out: list[dict] = []
     if opp.get("source") == "sam.gov" and opp.get("notice_id"):
-        from utils.sam_documents import list_attachments
+        from utils.sam_documents import DOWNLOAD_URL, MAX_FILE_BYTES, is_open_file, list_attachments, zip_members
 
         for a in list_attachments(opp["notice_id"]) or []:
-            name, rid = a.get("name"), a.get("resourceId")
-            if not name or not rid or a.get("deletedFlag") in ("1", 1, True):
+            if not is_open_file(a):
+                continue  # withdrawn (download 400), or controlled: SAM won't hand it over
+            name, url = a["name"], DOWNLOAD_URL.format(rid=a["resourceId"])
+            if not name.lower().endswith(".zip"):
+                out.append({"name": name, "url": url})
                 continue
-            if (a.get("accessLevel") or "public") != "public":
-                continue  # controlled: SAM won't hand it over without an account
-            out.append({"name": name, "url": f"https://sam.gov/api/prod/opps/v3/opportunities/resources/files/{rid}/download"})
+            if int(a.get("size") or 0) > MAX_FILE_BYTES:
+                continue
+            try:  # templates and forms usually arrive zipped: offer each file inside
+                import httpx
+
+                r = httpx.get(url, follow_redirects=True, timeout=120)
+                r.raise_for_status()
+                have = {f.get("save_as") for f in out}  # the same template in two zips: the first (newest) one
+                out += [{"name": f"{name} / {inner}", "data": blob, "save_as": inner}
+                        for inner, blob in zip_members(r.content) if inner not in have]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("zip attachment %s: %s", name, exc)
     if opp.get("id"):
         from client.crm_store import get_crm_store
 
@@ -346,9 +358,12 @@ def bid_tools(opp: dict, workdir: Path, on_call=None):
         return files
 
     def _fetch(f: dict) -> Path:
-        dest = workdir / "bid" / re.sub(r"[^\w.\- ]+", "_", f["name"])
+        dest = workdir / "bid" / re.sub(r"[^\w.\- ]+", "_", f.get("save_as") or f["name"])
         if not dest.exists():
             dest.parent.mkdir(exist_ok=True)
+            if f.get("data") is not None:  # a file from inside a zip attachment
+                dest.write_bytes(f["data"])
+                return dest
             url = f.get("url")
             if f.get("object_key"):
                 from client.idrive_storage import get_idrive_storage
@@ -389,7 +404,9 @@ def bid_tools(opp: dict, workdir: Path, on_call=None):
             path = _fetch(f)
         except Exception as exc:  # noqa: BLE001
             logger.warning("open_bid_file %s: %s", name, exc)
-            return "Couldn't download that file."
+            return ("Couldn't download that file. Lay the document out from the solicitation's own "
+                    "instructions, and say in your notes that this file could not be opened, so a "
+                    "person checks the layout against it before submitting.")
         rel = path.relative_to(workdir)
         try:
             images, shown, total = _page_images(_as_pdf(path), pages)
@@ -554,5 +571,7 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
     except ValueError:
         summary = {"raw": text[:3000]}
     out = workdir / output
+    if not out.exists():  # the only trace of WHY: a refusal, a question back, or a turn that just ended
+        logger.warning("Writer saved no file for %s. Its reply: %s", item.get("title"), text[:1200] or "(empty)")
     return {"docx": out.read_bytes() if out.exists() else None, "summary": summary, "workdir": str(workdir),
             "output": output}

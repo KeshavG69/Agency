@@ -223,7 +223,8 @@ flags - anything that could get the offer rejected or cost it trust:
     requires (a cover's company details, a required AI-use disclosure) are never banned content;
   attested_as_fact: a statement only the company can attest written as done or true (no conflict
     of interest exists, a review was completed, a form was sent, a certification is current),
-    unless it is clearly a blank to complete;
+    unless it is clearly a blank to complete. A disclosure the solicitation requires of which AI
+    tool drafted the document is never one: it is true, and leaving it out is the violation;
   promise_for_others: a commitment on behalf of a third party (an incumbent, a partner, the government);
   unsupported_claim: a result, number or capability asserted as ALREADY true with nothing behind
     it. A target clearly offered as a target, an example labelled as an assumption, or a fact
@@ -381,6 +382,10 @@ def _check_library(j: Judgement, library: list[tuple[str, str]]) -> list[dict]:
     return cleared
 
 
+_AI_DISCLOSURE = re.compile(r"collecct|using the model|disclosure statement|(?:AI|SI) tool\(?s?\)? (?:used|utili[sz]ed)"
+                            r"|tool(?:\(s\))? used:|generative (?:AI|SI) was used", re.I)
+
+
 # ---- the scorecard -----------------------------------------------------------------------
 
 def grade_phase(files: list[Path], items: list[dict], phase: dict, bid: dict, proven: str = "",
@@ -400,6 +405,11 @@ def grade_phase(files: list[Path], items: list[dict], phase: dict, bid: dict, pr
                               and c["check"] != "No blanks left to fill")
     j = _judge(docs, items, phase, bid, measured_text, proven)
     discarded = _verify(j, docs)
+    if bid.get("ai_rules"):
+        # The solicitation asks for an AI-use disclosure, and the writer's is a true statement of
+        # the tool used. A light reviewer still called it an attestation (8 false "could
+        # disqualify" on CNECTS), so those are removed here, whatever the model says.
+        j.flags = [f for f in j.flags if not (f.kind == "attested_as_fact" and _AI_DISCLOSURE.search(f.quote))]
     in_library = _check_library(j, library) if library else []
 
     wanted = {str(p.get("id")) for p in bid.get("scored_points") or []}
