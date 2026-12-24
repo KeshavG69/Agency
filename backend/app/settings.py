@@ -142,6 +142,12 @@ class Settings(BaseSettings):
     # turned off, but it spent only ~30-100 thinking tokens per file in testing: ~5s and
     # ~$0.0002 for a 3k-token capture plan, categorised correctly with nothing invented.
     LIBRARY_MODEL: str = DEFAULT_TEXT_MODEL
+
+    # PriceIQ, the pricing product each organisation connects with its own API key (Organisation
+    # settings). These two are the same for everyone on a server: where PriceIQ's API answers,
+    # and where its app opens for a person to review a price.
+    PRICEIQ_API_URL: str = ""
+    PRICEIQ_APP_URL: str = ""
     # How much of each document the model reads. The category and the facts live in the
     # opening pages; ~15k tokens keeps a 100-page past proposal cheap and fits Gemma's 64k.
     LIBRARY_READ_CHARS: int = 60000

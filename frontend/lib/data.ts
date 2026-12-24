@@ -548,6 +548,19 @@ export interface RequirementItem {
   writer_notes?: { text: string; by?: string; at?: string }[]; // what people told the writer
   files: { id: string; title: string; size?: number; generated?: boolean; edit_url?: string | null }[];
   added_by_person?: boolean;
+  // A pricing line priced with PriceIQ: where the run stands, then the draft price it returned.
+  pricing?: {
+    status?: "queued" | "pricing" | "priced" | "failed";
+    stage?: string | null;
+    error?: string | null;
+    total?: number | null;
+    periods?: { label: string; total: number | null }[];
+    positions?: number | null;
+    estimated_staffing?: number;
+    review_url?: string | null;
+    file_note?: string | null;
+    priced_at?: string;
+  };
   replaced_by_package?: boolean; // the package wrote this as separate sections: set aside, not counted
   dropped_by_reread?: boolean; // a re-read no longer lists this, but someone had worked on it
   // Set when the whole package was built: the round this document belongs to.

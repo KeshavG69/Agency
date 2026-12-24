@@ -1,0 +1,137 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { type ProposalRequirements, type RequirementItem } from "@/lib/data";
+import { fetchPriceQuote, priceiqQuery, priceWithPriceIQ, type PriceIQQuote } from "@/lib/priceiq";
+import { useToastStore } from "@/lib/stores/toastStore";
+
+/**
+ * A pricing line's own action: price this bid in the organisation's connected PriceIQ account.
+ * Its own click, never part of building the package, because PriceIQ may charge for it: the
+ * person sees what it will cost and confirms. What comes back is a draft to review in PriceIQ.
+ */
+const usd = (n: number | null | undefined) =>
+  n == null ? "–" : n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+function errText(e: unknown, fallback: string): string {
+  const r = (e as { response?: { status?: number; data?: { detail?: unknown } } })?.response;
+  const d = r?.data?.detail;
+  return r?.status && r.status < 500 && typeof d === "string" ? d : fallback;
+}
+
+export default function PriceWithPriceIQ({
+  oppId,
+  item,
+  onRow,
+}: {
+  oppId: string;
+  item: RequirementItem;
+  onRow: (r: ProposalRequirements) => void;
+}) {
+  const toast = useToastStore((s) => s.push);
+  const conn = useQuery(priceiqQuery()).data;
+  const [quote, setQuote] = useState<PriceIQQuote | null>(null);
+  const ask = useMutation({
+    mutationFn: () => fetchPriceQuote(oppId),
+    onSuccess: setQuote,
+    onError: (e) => toast(errText(e, "Couldn't reach PriceIQ. Try again in a minute.")),
+  });
+  const start = useMutation({
+    mutationFn: () => priceWithPriceIQ(oppId, item.id),
+    onSuccess: (r) => {
+      setQuote(null);
+      onRow(r);
+    },
+    onError: (e) => {
+      setQuote(null);
+      toast(errText(e, "Couldn't start pricing. Try again in a minute."));
+    },
+  });
+
+  const p = item.pricing;
+  const running = p?.status === "queued" || p?.status === "pricing";
+  if (!conn?.available) return null;
+
+  return (
+    <div className="req-package">
+      <span>
+        {running ? (
+          <>
+            <span className="spin" /> PriceIQ is pricing this bid{p?.stage ? `: ${p.stage}` : "…"} This usually takes a
+            few minutes. You can leave this page.
+          </>
+        ) : p?.status === "priced" ? (
+          <>
+            <b>Draft price from PriceIQ: {usd(p.total)}</b>
+            {p.periods?.length ? ` (${p.periods.map((y) => `${y.label} ${usd(y.total)}`).join(", ")})` : ""}.{" "}
+            {p.positions ? `${p.positions} positions. ` : ""}
+            {p.estimated_staffing
+              ? `PriceIQ estimated ${p.estimated_staffing} of them, because the solicitation did not name them. `
+              : ""}
+            Review the staffing and rates in PriceIQ before you use it.
+            {p.file_note ? ` ${p.file_note}` : " The workbook is in this bid's Response folder."}
+          </>
+        ) : p?.status === "failed" ? (
+          p.error ?? "Couldn't price this bid."
+        ) : conn.connected ? (
+          "Price this bid in your PriceIQ account. PriceIQ works out the staffing and the price from the solicitation."
+        ) : (
+          "Connect PriceIQ in Organisation settings to price this bid there."
+        )}
+      </span>
+      {!running && conn.connected && (
+        <div className="req-row-actions">
+          {p?.status === "priced" && p.review_url && (
+            <a className="mini-btn" href={p.review_url} target="_blank" rel="noreferrer">
+              Review in PriceIQ ↗
+            </a>
+          )}
+          <button className={p?.status === "priced" ? "mini-btn" : "btn primary"} disabled={ask.isPending} onClick={() => ask.mutate()}>
+            {ask.isPending ? "Checking…" : p?.status === "priced" ? "Price again" : p?.status === "failed" ? "Try again" : "Price with PriceIQ"}
+          </button>
+        </div>
+      )}
+
+      {quote && (
+        <div className="preview-overlay" onClick={() => setQuote(null)}>
+          <div className="assign-modal" role="dialog" aria-modal="true" aria-label="Price with PriceIQ" onClick={(e) => e.stopPropagation()}>
+            <div className="am-head">
+              <div style={{ minWidth: 0 }}>
+                <div className="am-title">Price with PriceIQ</div>
+                <div className="am-sub">{conn.organization_name || "Your PriceIQ organisation"}</div>
+              </div>
+              <button className="preview-btn" onClick={() => setQuote(null)} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <div className="am-body">
+              <div className="am-hint">
+                {!quote.can_price
+                  ? "This PriceIQ organisation has used its free proposal and has no payment method. Add a card in PriceIQ's billing settings, then try again."
+                  : quote.free
+                    ? "This one is free: it uses your PriceIQ organisation's free proposal."
+                    : quote.price_usd != null
+                      ? `PriceIQ will charge your organisation's saved card ${usd(quote.price_usd)} for this proposal.`
+                      : "PriceIQ will charge your organisation's saved card its standard fee for this proposal."}{" "}
+                {quote.can_price &&
+                  "Collecct sends the solicitation text it has read for this bid to PriceIQ. The price that comes back is a draft to review."}
+                {quote.can_price && p?.status === "priced" && " Pricing again creates a new proposal in PriceIQ."}
+              </div>
+            </div>
+            <div className="am-foot">
+              <button className="btn" onClick={() => setQuote(null)}>
+                Not now
+              </button>
+              {quote.can_price && (
+                <button className="btn primary" disabled={start.isPending} onClick={() => start.mutate()}>
+                  {start.isPending ? "Starting…" : quote.free ? "Price it" : "Confirm and price"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
