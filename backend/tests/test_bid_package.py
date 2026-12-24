@@ -203,3 +203,29 @@ def test_what_the_company_prices_or_attaches_gets_a_checklist_line_in_every_roun
     assert [(x["title"], x["production"], x["phase"]) for x in lines] == [
         ("ROM", "price", "Phase I"), ("Facility Clearance Letter", "provide", "Phase I")]
     assert all(x["due_now"] for x in lines)
+
+
+def test_a_row_paired_with_a_package_document_becomes_that_document(monkeypatch):
+    """The first reading listed the whole volume; the package writes its two parts separately. The
+    row paired with one part must be that part, or the whole volume is written there and the other
+    part is written twice."""
+    import client.jev as jev
+
+    monkeypatch.setattr(jev, "decide", lambda state, questions: {
+        "new_1": {"choice": "earlier_1", "probabilities": {"earlier_1": 0.95}},
+        "new_2": {"choice": "none", "probabilities": {"none": 0.9}}})
+    old = {"id": "v1", "title": "Volume I - Non-Cost/Price Quote", "kind": "volume", "production": "write",
+           "detail": "Past Performance and Management Approach", "page_limit": "15 pages max",
+           "done": True, "files": [{"id": "f"}]}
+    part = {"kind": "volume", "production": "write", "phase": "Step Two", "phase_order": 2, "due_now": False,
+            "output": "document", "needs_restricted": False, "page_limit": "Within the 15-page Volume I limit"}
+    store = _FakeReqStore([old])
+    row = store.sync("org", "opp", [
+        {**part, "title": "Volume I - Past Performance narrative", "detail": "Two efforts, relevance, problems"},
+        {**part, "title": "Volume I - Management Approach", "detail": "Staffing, training, transition"}])
+    first, second = row["items"]
+    assert first["id"] == "v1" and first["done"] and first["files"]            # the row's own work is kept
+    assert first["title"] == "Volume I - Past Performance narrative"           # but it is the part now
+    assert first["detail"] == "Two efforts, relevance, problems" and "Management" not in first["detail"]
+    assert first["page_limit"] == "Within the 15-page Volume I limit"
+    assert second["title"] == "Volume I - Management Approach" and second["id"] != "v1"

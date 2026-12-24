@@ -219,7 +219,14 @@ class RequirementsStore:
         for n, w in enumerate(wanted):
             prev = pairs.get(n)
             if prev is not None:
-                items.append({**prev, "replaced_by_package": False,
+                # The row keeps its id, files and ticks, but WHAT the document is comes from the
+                # package: its title, contents and limits. Kept as the first reading worded them,
+                # a row named for a whole volume ("Volume I", past performance AND management
+                # approach) was paired with one part of it, so the writer wrote the whole volume
+                # there and the management approach a second time on its own row (2026-12-24).
+                said = {k: w[k] for k in ("title", "kind", "production", "detail", "page_limit",
+                                          "format", "source_ref") if w.get(k)}
+                items.append({**prev, **said, "replaced_by_package": False,
                               **{k: w.get(k) for k in ("phase", "phase_order", "due_now", "output",
                                                        "needs_restricted")}})
             else:
