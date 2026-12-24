@@ -11,12 +11,16 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
 
 from app.settings import settings
 from client.crm_store import get_crm_store
 from client.idrive_storage import get_idrive_storage
 from utils.doc_parse import parse_document
-from utils.sam_documents import NOTICE_HEADING, list_attachments, notice_description, select_attachments
+from utils.sam_documents import (MAX_FILE_BYTES, NOTICE_HEADING, is_open_file, list_attachments,
+                                 notice_description, select_attachments, zip_members)
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +131,8 @@ def _sam_files(notice_id: str, result: SolicitationFiles) -> list[tuple[str, str
     raw = list_attachments(notice_id)
     if not raw:
         return out
+    seen: set[str] = set()
+    open_ids = {str(a.get("resourceId")) for a in raw if is_open_file(a)}
     for a in select_attachments(raw):
         # The Analyst's digest skips "boilerplate" (forms, templates, questionnaires, pricing
         # sheets): they say nothing about whether to bid. For WRITING the bid they are the
@@ -134,10 +140,46 @@ def _sam_files(notice_id: str, result: SolicitationFiles) -> list[tuple[str, str
         # personnel, résumé and past-performance templates are documents to hand in. PEREGRINE
         # Sentry was read as five items because half its public files were skipped this way.
         form = (a.reason or "").startswith("boilerplate") and a.ext in (".docx", ".doc", ".pdf", "docx", "pdf")
-        if not a.selected and not form:
-            result.not_read.append(a.name)  # named for the model: a required blank form lives here
+        if a.ext == ".zip" and a.resource_id in open_ids and (not a.size or a.size <= MAX_FILE_BYTES):
+            inside = _zip_files(a)  # templates and forms usually arrive zipped
+            # the same template often sits in two zips: the first listed (the newest) is kept
+            out += [f for f in inside if f[0].rsplit(" / ", 1)[-1] not in seen]
+            seen.update(f[0].rsplit(" / ", 1)[-1] for f in inside)
+            if not inside:
+                result.not_read.append(f"{a.name} (could not be read)")
             continue
+        if not a.selected and not form:
+            if not (a.reason or "").startswith(("deleted", "older version")):
+                result.not_read.append(a.name)  # named for the model: a required blank form lives here
+            continue  # a withdrawn file, or one an amendment replaced, is not part of the bid
         out.append((a.name, parse_document(a.download_url, timeout=120.0, filename=a.name) or ""))
+    return out
+
+
+_SHEET_CHARS = 20000
+
+
+def _zip_files(a) -> list[tuple[str, str]]:
+    """The documents inside one zip attachment, as ("zip name / file name", text)."""
+    import tempfile
+
+    try:
+        r = httpx.get(a.download_url, follow_redirects=True, timeout=120)
+        r.raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("zip attachment %s: %s", a.name, exc)
+        return []
+    out = []
+    for name, blob in zip_members(r.content):
+        with tempfile.NamedTemporaryFile(suffix=Path(name).suffix.lower()) as tmp:
+            tmp.write(blob)
+            tmp.flush()
+            text = parse_document(tmp.name, timeout=120.0, filename=name) or ""
+        if Path(name).suffix.lower() in (".xlsx", ".xls", ".csv") and len(text) > _SHEET_CHARS:
+            # a pricing workbook is 200,000 characters of empty cells: its start shows what it
+            # is, and the writer opens the file itself to fill it
+            text = text[:_SHEET_CHARS] + "\n[the rest of this workbook is not shown; open the file to use it]"
+        out.append((f"{a.name} / {name}", text))
     return out
 
 

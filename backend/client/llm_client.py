@@ -61,13 +61,63 @@ class cost_meter:
         self.usage["cost"] = round(self.usage["cost"], 4)
 
 
-def _count(metrics) -> None:
+def _count(metrics, input_tokens: int | None = None, cache_read: int | None = None) -> None:
     for usage in getattr(_meters, "open", None) or []:
         usage["cost"] += float(getattr(metrics, "cost", None) or 0)
         usage["calls"] += 1
-        usage["input"] += int(getattr(metrics, "input_tokens", 0) or 0)
-        usage["cache_read"] += int(getattr(metrics, "cache_read_tokens", 0) or 0)
+        usage["input"] += int(getattr(metrics, "input_tokens", 0) or 0) if input_tokens is None else input_tokens
+        usage["cache_read"] += int(getattr(metrics, "cache_read_tokens", 0) or 0) if cache_read is None else cache_read
         usage["output"] += int(getattr(metrics, "output_tokens", 0) or 0)
+
+
+# Claude Sonnet 5.6 on Anthropic's own API, dollars per million tokens. Anthropic's replies carry
+# token counts but no charge, so a direct call's cost is worked out from these.
+_CLAUDE_PRICES = {"claude-sonnet-5-6": (2.0, 10.0, 0.10), "claude-sonnet-5-5": (2.0, 10.0, 0.10),
+                  "claude-haiku-5-5": (0.10, 0.50, 0.01), "claude-opus-5-6": (4.0, 20.0, 0.20)}
+
+
+def _claude(model: str, max_tokens: int, effort: Optional[str], timeout: Optional[float]):
+    """A Claude model on Anthropic's own API (agno's client over the official SDK)."""
+    from agno.models.anthropic import Claude
+
+    class _Claude(Claude):
+        def _build_system(self, system_message: str):
+            # The part every request of a job shares becomes its own cache entry (see CACHE_BREAK).
+            if system_message and CACHE_BREAK in system_message:
+                shared, rest = system_message.split(CACHE_BREAK, 1)
+                return [{"type": "text", "text": shared, "cache_control": {"type": "ephemeral"}},
+                        {"type": "text", "text": rest.replace(CACHE_BREAK, "\n")}]
+            return [{"type": "text", "text": system_message}] if system_message else []
+
+        def _get_metrics(self, response_usage, *args, **kwargs):
+            metrics = super()._get_metrics(response_usage, *args, **kwargs)
+            try:
+                price_in, price_out, price_read = _CLAUDE_PRICES.get(self.id, (0, 0, 0))
+                read = int(getattr(response_usage, "cache_read_input_tokens", 0) or 0)
+                write = int(getattr(response_usage, "cache_creation_input_tokens", 0) or 0)
+                fresh = int(getattr(response_usage, "input_tokens", 0) or 0)
+                out = int(getattr(response_usage, "output_tokens", 0) or 0)
+                metrics.cost = (fresh * price_in + write * price_in * 1.25 + read * price_read + out * price_out) / 1e6
+                _count(metrics, input_tokens=fresh + write + read, cache_read=read)
+            except Exception:  # noqa: BLE001 — counting must never break a model call
+                pass
+            return metrics
+
+    name = model.split("/", 1)[1].replace(".", "-")  # "anthropic/claude-sonnet-5.6" -> "claude-sonnet-5-6"
+    return _Claude(
+        id=name, api_key=settings.ANTHROPIC_API_KEY, max_tokens=max_tokens, timeout=timeout or 900,
+        # Claude ties each thinking block to the exact conversation before it and refuses a request
+        # where one has gone missing. The agent library keeps only one thinking block per reply, so
+        # a reply that held two made the next request fail ("the thinking block that preceded this
+        # one ... is missing": 2 of 28 documents). "drop_block" has the API drop the orphaned block
+        # and carry on; the model only loses that one note to itself.
+        thinking={"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+        betas=["thinking-binding-controls-2026-08-01"],
+        output_config={"effort": effort} if effort else None,
+        # Each request also saves a cache point at its end, so a document's later steps re-read
+        # its earlier ones at a tenth of the price.
+        request_params={"cache_control": {"type": "ephemeral"}},
+    )
 
 
 class _Chat(OpenAIChat):
@@ -152,6 +202,9 @@ class LLMClient:
         base_url = base_url or settings.llm_base_url
         max_tokens = max_tokens or 10000
         temperature = 0.1 if temperature is None else temperature
+        if settings.ANTHROPIC_API_KEY and model.startswith("anthropic/") and not settings.llm_is_self_hosted:
+            # A new client object for every agent, so no state is shared between writers.
+            return _claude(model, max_tokens, reasoning_effort, timeout)
         extra_body = dict(settings.llm_extra_body)
         # OpenRouter's cap on a reasoning model. Only for a hosted provider: a self-hosted server
         # has its own thinking switch (see settings.llm_extra_body).

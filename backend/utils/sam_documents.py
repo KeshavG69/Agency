@@ -188,12 +188,43 @@ _DETAIL_HEADERS = {"Accept": "application/hal+json", "User-Agent": "Mozilla/5.0"
 NOTICE_HEADING = "SAM.gov notice page (the description written on the notice itself)"
 
 
+_HISTORY_URL = "https://sam.gov/api/prod/opps/v2/opportunities/{nid}/history"
+_latest: dict[str, tuple[float, str]] = {}   # notice id -> (when asked, its newest version)
+_LATEST_FOR = 600.0
+
+
+def latest_notice_id(notice_id: str) -> str:
+    """The newest version of a notice. Every amendment is published as a NEW notice id, and the
+    old one's files are withdrawn (download 400) or simply go stale. A bid stored under its
+    June id was written from the June announcement while Amendment 03, a new template and two
+    new attachments sat on the December version. Falls back to the id given on any failure."""
+    import time
+
+    hit = _latest.get(notice_id)
+    if hit and time.monotonic() - hit[0] < _LATEST_FOR:
+        return hit[1]
+    newest = notice_id
+    try:
+        r = httpx.get(_HISTORY_URL.format(nid=notice_id), headers=_DETAIL_HEADERS, timeout=20)
+        r.raise_for_status()
+        for h in (r.json() or {}).get("history") or []:
+            if str(h.get("latest")) == "1" and h.get("opportunityId") and str(h.get("deleted") or "0") == "0":
+                newest = str(h["opportunityId"])
+                break
+    except Exception as exc:  # noqa: BLE001: the stored version is still better than nothing
+        logger.info("Notice history unavailable for %s: %s", notice_id, exc)
+        return notice_id  # not remembered, so the next read asks again
+    _latest[notice_id] = (time.monotonic(), newest)
+    return newest
+
+
 def notice_description(notice_id: str) -> str:
     """The text written on the notice's SAM.gov page, as plain text (public, no API key).
     It often carries what the attachments don't: due dates, phases, how to get CUI documents,
     submission rules, or the whole solicitation when nothing is attached. Empty on any failure."""
     from utils.signature import html_to_text
 
+    notice_id = latest_notice_id(notice_id)
     try:
         r = httpx.get(_DETAIL_URL.format(nid=notice_id), headers=_DETAIL_HEADERS, timeout=30)
         r.raise_for_status()
@@ -211,7 +242,10 @@ def list_attachments(notice_id: str) -> Optional[list[dict]]:
     The two must stay distinct: the caller records "nothing to fetch" for [] and stops asking,
     so collapsing a transient network error into [] would mark the notice as document-less
     permanently. None means "unknown — try again next time".
+
+    Always the NEWEST version of the notice (see `latest_notice_id`).
     """
+    notice_id = latest_notice_id(notice_id)
     try:
         resp = httpx.get(_RESOURCES_URL.format(nid=notice_id), headers=_HEADERS,
                          timeout=_TIMEOUT, params={"excludeDeleted": "true"})
@@ -239,6 +273,52 @@ def _is_deleted(a: dict) -> bool:
 
         return eff[:19] <= datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     return False
+
+
+ZIP_MEMBERS = 40                  # files read out of one zip attachment
+_ZIP_SKIP = re.compile(r"(^|/)(__MACOSX/|\.|~\$)")
+
+
+def is_open_file(a: dict) -> bool:
+    """A real file SAM.gov will hand over without an account, and has not withdrawn."""
+    if a.get("type") not in (None, "file") or not a.get("name") or not a.get("resourceId") or _is_deleted(a):
+        return False
+    if (a.get("accessLevel") or "public") != "public" or str(a.get("explicitAccess") or "0") not in ("0", "false"):
+        return False
+    return str(a.get("exportControlled") or "0") in ("0", "false", "False")
+
+
+def zip_members(data: bytes) -> list[tuple[str, bytes]]:
+    """(file name, bytes) of the documents inside a zip attachment: agencies zip their proposal
+    templates and forms, so the files to hand in were never seen. Read by name, never unpacked
+    to disk; nested folders flattened to the file name; capped by count and size. [] when the
+    zip can't be read."""
+    import io
+    import zipfile
+
+    out: list[tuple[str, bytes]] = []
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for info in z.infolist():
+                name = info.filename.replace("\\", "/")
+                short = name.rsplit("/", 1)[-1]
+                if info.is_dir() or not short or _ZIP_SKIP.search(name) or _ext(short) not in PARSEABLE_EXT:
+                    continue
+                if info.file_size > MAX_FILE_BYTES or total + info.file_size > MAX_TOTAL_BYTES:
+                    continue
+                try:
+                    blob = z.read(info)
+                except Exception:  # noqa: BLE001: one bad or password-protected member
+                    continue
+                total += len(blob)
+                out.append((short, blob))
+                if len(out) >= ZIP_MEMBERS:
+                    break
+    except Exception as exc:  # noqa: BLE001
+        logger.info("Zip attachment unreadable: %s", exc)
+        return []
+    return out
 
 
 def fingerprint(raw: list[dict]) -> str:

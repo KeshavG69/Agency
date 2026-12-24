@@ -103,3 +103,14 @@ def test_library_clears_unsupported_and_only_marks_attestations():
 def test_a_figure_with_no_words_of_its_own_is_never_cleared():
     from agent.proposal_grader import library_support
     assert library_support("100% of the 24", _lib("We met the SLA at 100 each month within 24 hours.")) == ""
+
+
+def test_a_required_ai_disclosure_is_recognised():
+    from agent.proposal_grader import _AI_DISCLOSURE
+    for said in ("Tool used: Collecct, using the model anthropic/claude-sonnet-5.6.",
+                 "Artificial Super Intelligence Disclosure Statement: Generative SI was used.",
+                 "SI Tool(s) Utilized | Collecct"):
+        assert _AI_DISCLOSURE.search(said)
+    for said in ("Our determination is stated on this slide and in the form.",
+                 "Nexagen submits this completed form with its Phase III proposal."):
+        assert not _AI_DISCLOSURE.search(said)

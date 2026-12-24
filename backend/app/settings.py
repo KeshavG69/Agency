@@ -193,6 +193,10 @@ class Settings(BaseSettings):
     # the cheapest unless told otherwise. Name one here (its OpenRouter slug, e.g. "perplexity")
     # to send every non-Claude request to that host only: no fallback to another. Empty = any.
     OPENROUTER_PROVIDER: str = ""
+    # With a key here, every Claude model ("anthropic/...") is called on Anthropic's own API with
+    # its official SDK, not through OpenRouter; other models still go through OpenRouter. Empty =
+    # everything through OpenRouter, as before.
+    ANTHROPIC_API_KEY: str = ""
     # Rating the company against a solicitation (agent/capability_agent.py): an agent per area
     # researches the library (searches, reads whole proposals) and picks the proof. DeepSeek
     # V4.1 Flash, the user's call (2026-12-10; $0.045/$0.25 per million tokens, 1M context,
