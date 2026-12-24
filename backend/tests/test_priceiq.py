@@ -34,3 +34,26 @@ def test_a_key_is_stored_sealed_and_opens_again():
     sealed = seal("piq_secret-value")
     assert "piq_secret-value" not in sealed and unseal(sealed) == "piq_secret-value"
     assert unseal("not-a-sealed-value") is None
+
+
+def test_priceiq_is_sent_the_files_the_build_named_and_nobody_picks_them():
+    from tasks.pricing_tasks import pricing_text
+
+    text = ("===== FILE: RFP Amendment 2.pdf =====\nSection L instructions\n\n"
+            "===== FILE: Attachment 1 Statement of Work v1.7.pdf =====\nTask 1: run the watch floor\n\n"
+            "===== FILE: Attachment 3 Labor Categories.xlsx =====\nSenior Analyst, 1,920 hours\n\n"
+            "===== OTHER FILES IN THE PACKAGE (not read) =====\nrecording.mp4")
+    sent, names = pricing_text(text, ["attachment 1 statement of work v1.7.pdf", "Attachment 3 Labor Categories.xlsx",
+                                      "A file that is not there.pdf"])
+    assert names == ["Attachment 1 Statement of Work v1.7.pdf", "Attachment 3 Labor Categories.xlsx"]
+    assert "run the watch floor" in sent and "1,920 hours" in sent
+    assert "Section L" not in sent and "recording.mp4" not in sent
+
+
+def test_with_no_choice_everything_read_is_sent():
+    from tasks.pricing_tasks import pricing_text
+
+    text = "===== FILE: RFP.pdf =====\nthe whole thing\n\n===== FILE: SOW.pdf =====\nthe work"
+    for wanted in (None, [], ["no such file.pdf"]):
+        sent, names = pricing_text(text, wanted)
+        assert sent == text and names == ["RFP.pdf", "SOW.pdf"]

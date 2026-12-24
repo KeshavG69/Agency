@@ -75,6 +75,12 @@ export default function PriceIQSettings({ isAdmin }: { isAdmin: boolean }) {
         </div>
       ) : isAdmin ? (
         <div className="voice-card">
+          {c.reconnect && (
+            <p className="req-warn">
+              PriceIQ was connected{c.organization_name ? ` to ${c.organization_name}` : ""}, but the saved key can no
+              longer be used here. Create a key in PriceIQ and paste it again.
+            </p>
+          )}
           <p className="req-muted">
             Price bids with your own PriceIQ account. In PriceIQ, open Settings, create an API key, and paste it
             here. It is checked with PriceIQ, stored encrypted, and not shown again.

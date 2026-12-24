@@ -199,7 +199,8 @@ class RequirementsStore:
         return self._update(organization_id, opportunity_id,
                             {"$push": {"items": item}, "$set": {"updated_at": _utc_now()}})
 
-    def sync_package(self, organization_id: str, opportunity_id: str, wanted: list[dict]) -> Optional[dict]:
+    def sync_package(self, organization_id: str, opportunity_id: str, wanted: list[dict],
+                     also: list[dict] | None = None) -> Optional[dict]:
         """Make the checklist hold every document of every round. `wanted` are the package's items
         (title, kind, production, detail, page_limit, format, source_ref, phase, phase_order,
         due_now, output, needs_restricted). An item already on the list keeps its id, files and
@@ -209,6 +210,9 @@ class RequirementsStore:
         row = self.get(organization_id, opportunity_id) or {}
         old = [i for i in row.get("items") or [] if not i.get("dropped_by_reread")]
         rest = [i for i in row.get("items") or [] if i.get("dropped_by_reread")]
+        # `also`: lines the company prices or attaches itself. Listed after the documents Collecct
+        # writes (callers rely on those coming first, in order), and paired the same way.
+        wanted = [*wanted, *(also or [])]
         pairs = pair(wanted, old)
         taken = {id(o) for o in pairs.values()}
         items = []

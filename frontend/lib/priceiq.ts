@@ -9,6 +9,7 @@ export interface PriceIQConnection {
   organization_name?: string | null;
   email?: string | null;
   hint?: string | null;
+  reconnect?: boolean; // a key was saved but this server can't open it: paste it again
 }
 
 /** What pricing one bid will cost in PriceIQ, asked right before the person confirms. */
@@ -17,6 +18,9 @@ export interface PriceIQQuote {
   can_price: boolean;
   has_payment_method: boolean;
   price_usd: number | null;
+  files?: string[]; // the solicitation files PriceIQ will be sent
+  files_chosen?: boolean; // true when the build picked them; false = everything that was read
+  files_why?: string;
 }
 
 export const priceiqQuery = () =>

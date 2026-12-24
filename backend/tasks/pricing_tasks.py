@@ -72,6 +72,33 @@ def solicitation_file(title: str, number: str | None, text: str) -> bytes:
     return buf.getvalue()
 
 
+_FILE = re.compile(r"^===== FILE: (.+?) =====[ \t]*\n", re.M)
+
+
+def pricing_text(text: str, wanted: list[str] | None) -> tuple[str, list[str]]:
+    """The part of the solicitation that PriceIQ is sent: (text, the files it is made of).
+
+    When the package was built, the agent that read every round named the files that define the
+    work to be priced (BidPhases.pricing_files): the statement of work, labor categories, the
+    pricing template. Those sections are sent, in the order named. Nobody chooses a file by
+    hand. With no usable choice (a bid not yet built, or names that match no file), everything
+    that was read is sent, as before."""
+    listed = text.find("===== OTHER FILES IN THE PACKAGE (not read) =====")  # names only, no text
+    body = text if listed < 0 else text[:listed]
+    marks = list(_FILE.finditer(body))
+    sections = {m.group(1).strip(): body[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(body))]
+                for i, m in enumerate(marks)}
+    lower = {n.lower(): n for n in sections}
+    picked: list[str] = []
+    for w in wanted or []:
+        name = lower.get((w or "").strip().lower())
+        if name and name not in picked:
+            picked.append(name)
+    if not picked:
+        return text, list(sections)
+    return "\n\n".join(f"===== FILE: {n} =====\n{sections[n].strip()}" for n in picked), picked
+
+
 def result_fields(summary: dict, proposal_id: str) -> dict:
     """What the checklist line keeps of PriceIQ's answer."""
     labels = {str(p.get("year")): p.get("label") for p in summary.get("periods") or []}
@@ -119,6 +146,11 @@ def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> 
             text = store.source_text(organization_id, opportunity_id)
             if not text.strip():
                 raise priceiq.PriceIQError("Open the Requirements tab first, so Collecct can read the solicitation.")
+            from client.package_store import get_package_store
+
+            chosen = ((get_package_store().get(organization_id, opportunity_id, full=True) or {}).get("bid") or {})
+            text, sent = pricing_text(text, chosen.get("pricing_files"))
+            keep(sent_files=sent)
             number = opp.get("solicitation_number")
             name = (opp.get("title") or "Solicitation")[:150]
             content = solicitation_file(name, number, text)

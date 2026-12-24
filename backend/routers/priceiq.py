@@ -55,9 +55,17 @@ def quote(opportunity_id: str, current_user: dict = Depends(get_current_user)) -
     """What pricing this bid will cost in PriceIQ, shown before the person confirms."""
     org = _scope(opportunity_id, current_user)
     try:
-        return priceiq.quote(org)
+        quoted = priceiq.quote(org)
     except priceiq.PriceIQError as exc:
         raise _say(exc)
+    # Which files will be sent: chosen by the agent when the package was built, never by a person.
+    from client.package_store import get_package_store
+    from tasks.pricing_tasks import pricing_text
+
+    bid = (get_package_store().get(org, opportunity_id, full=True) or {}).get("bid") or {}
+    _, files = pricing_text(get_requirements_store().source_text(org, opportunity_id), bid.get("pricing_files"))
+    return {**quoted, "files": files, "files_chosen": bool(bid.get("pricing_files")),
+            "files_why": bid.get("pricing_why") or ""}
 
 
 @router.post("/api/opportunities/{opportunity_id}/requirements/items/{item_id}/price")

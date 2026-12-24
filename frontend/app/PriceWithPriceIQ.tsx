@@ -77,7 +77,9 @@ export default function PriceWithPriceIQ({
         ) : conn.connected ? (
           "Price this bid in your PriceIQ account. PriceIQ works out the staffing and the price from the solicitation."
         ) : (
-          "Connect PriceIQ in Organisation settings to price this bid there."
+          conn.reconnect
+            ? "PriceIQ needs connecting again in Organisation settings before this bid can be priced there."
+            : "Connect PriceIQ in Organisation settings to price this bid there."
         )}
       </span>
       {!running && conn.connected && (
@@ -115,7 +117,9 @@ export default function PriceWithPriceIQ({
                       ? `PriceIQ will charge your organisation's saved card ${usd(quote.price_usd)} for this proposal.`
                       : "PriceIQ will charge your organisation's saved card its standard fee for this proposal."}{" "}
                 {quote.can_price &&
-                  "Collecct sends the solicitation text it has read for this bid to PriceIQ. The price that comes back is a draft to review."}
+                  (quote.files_chosen && quote.files?.length
+                    ? `Collecct will send PriceIQ the ${quote.files.length === 1 ? "file that defines" : `${quote.files.length} files that define`} the work to price: ${quote.files.join(", ")}. It chose ${quote.files.length === 1 ? "it" : "them"} when the package was built. The price that comes back is a draft to review.`
+                    : "Collecct sends the solicitation text it has read for this bid to PriceIQ. The price that comes back is a draft to review.")}
                 {quote.can_price && p?.status === "priced" && " Pricing again creates a new proposal in PriceIQ."}
               </div>
             </div>
