@@ -97,7 +97,10 @@ def run_structured(
             _log.warning("%s: unusable output (attempt %d/%d): %s",
                          label, attempt, max_attempts, str(exc)[:200])
             if attempt < max_attempts:
-                _time.sleep(_BACKOFF[min(attempt - 1, len(_BACKOFF) - 1)])
+                from utils.ai_errors import credit_tied_up
+
+                # credit held by other requests in progress frees up as they finish: wait longer
+                _time.sleep(40.0 if credit_tied_up(exc) else _BACKOFF[min(attempt - 1, len(_BACKOFF) - 1)])
     raise last  # type: ignore[misc]
 
 
@@ -120,5 +123,7 @@ async def arun_structured(
             _log.warning("%s: unusable output (attempt %d/%d): %s",
                          label, attempt, max_attempts, str(exc)[:200])
             if attempt < max_attempts:
-                await _asyncio.sleep(_BACKOFF[min(attempt - 1, len(_BACKOFF) - 1)])
+                from utils.ai_errors import credit_tied_up
+
+                await _asyncio.sleep(40.0 if credit_tied_up(exc) else _BACKOFF[min(attempt - 1, len(_BACKOFF) - 1)])
     raise last  # type: ignore[misc]
