@@ -32,7 +32,7 @@ export default function BidSidebar({
   return (
     <aside className="bidbar">
       <div className="bidbar-head">
-        <span className="bb-title">Active pursuits</span>
+        <span className="bb-title">Active bids</span>
         <span className="bb-count">{bids.length}</span>
       </div>
       <div className="bidbar-list">

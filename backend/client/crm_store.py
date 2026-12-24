@@ -677,6 +677,18 @@ class CRMStore:
             return None
         return _serialize(doc) if doc else None
 
+    def documents_by_id(self, document_ids: list[str]) -> dict[str, dict]:
+        """get_document for many ids in one query: {id: document}. Malformed ids are absent."""
+        oids = []
+        for i in dict.fromkeys(document_ids):
+            try:
+                oids.append(ObjectId(i))
+            except Exception:  # noqa: BLE001 — malformed id
+                continue
+        if not oids:
+            return {}
+        return {str(d["_id"]): _serialize(d) for d in self.documents.find({"_id": {"$in": oids}})}
+
     def update_document(self, document_id: str, **fields) -> None:
         """Update a document (e.g. status -> 'filed', new url, bumped version)."""
         fields["updated_at"] = _utc_now()
@@ -1147,6 +1159,19 @@ class CRMStore:
         return [_serialize(d) for d in cursor]
 
     # --- outreach log (collision detection) -------------------------------
+    def log_outreach_many(self, organization_id: str, contact_emails: list[str], employee_email: str,
+                          action: str, opportunity_id: str | None = None,
+                          opportunity_title: str | None = None) -> int:
+        """log_outreach for several contacts of one bid in one insert."""
+        now, who = _utc_now(), (employee_email or "").strip().lower()
+        rows = [{"organization_id": organization_id, "contact_email": ce, "employee_email": who,
+                 "action": action, "opportunity_id": opportunity_id, "opportunity_title": opportunity_title,
+                 "created_at": now}
+                for ce in ((e or "").strip().lower() for e in contact_emails) if ce]
+        if rows:
+            self.db["outreach_log"].insert_many(rows, ordered=False)
+        return len(rows)
+
     def log_outreach(
         self, organization_id: str, contact_email: str, employee_email: str, action: str,
         opportunity_id: str | None = None, opportunity_title: str | None = None,
@@ -1481,6 +1506,19 @@ class CRMStore:
             "status": status, "completed_at": _utc_now(),
             "auto_completed": status == "done", "updated_at": _utc_now(),
         }})
+        return res.modified_count
+
+    def close_actions_by_refs(self, organization_id: str, ref_ids: list[str], *, status: str = "done") -> int:
+        """close_action_by_ref for many refs in one update."""
+        refs = [r for r in dict.fromkeys(ref_ids) if r]
+        if not refs:
+            return 0
+        res = self.actions.update_many(
+            {"organization_id": organization_id, "ref_id": {"$in": refs},
+             "status": {"$in": ["open", "snoozed"]}},
+            {"$set": {"status": status, "completed_at": _utc_now(),
+                      "auto_completed": False, "updated_at": _utc_now()}},
+        )
         return res.modified_count
 
     def close_action_by_ref(

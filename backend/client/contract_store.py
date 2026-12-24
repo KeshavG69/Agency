@@ -229,8 +229,11 @@ class ContractStore:
         ones are appended. Periods that start after the contract's end date are not created.
         Returns how many submissions were added.
         """
+        from pymongo import UpdateOne
+
         today = today or _today()
         added = 0
+        ops: list = []
         for c in self.contracts.find(
             {"organization_id": organization_id,
              "deliverables.frequency": {"$in": ["monthly", "quarterly"]}},
@@ -253,9 +256,9 @@ class ContractStore:
                     filters.append({f"{ident}.id": d["id"]})
                     added += len(new)
             if pushes:
-                self.contracts.update_one(
-                    {"_id": c["_id"]}, {"$push": pushes}, array_filters=filters
-                )
+                ops.append(UpdateOne({"_id": c["_id"]}, {"$push": pushes}, array_filters=filters))
+        if ops:  # one bulk write for the organisation, not one update per contract
+            self.contracts.bulk_write(ops, ordered=False)
         return added
 
     # ---- AI reading (suggested deliverables) --------------------------------------------

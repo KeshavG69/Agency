@@ -554,8 +554,13 @@ def _plan_mail_replies(organization_id: str, today: date) -> int:
     crm = get_crm_store()
     by_email = _users_by_email(organization_id)
     plans: list[dict] = []
-    for card in crm.list_open_mail_triage(organization_id):
-        opp = crm.get_opportunity(card.get("opportunity_id") or "", organization_id) or {}
+    cards = crm.list_open_mail_triage(organization_id)
+    # The two fields a card needs from its bid, for all cards in one query. One full record per
+    # card (document text and all) was a round trip each.
+    opps = crm.opportunities_by_id(organization_id, [c.get("opportunity_id") or "" for c in cards],
+                                   ("title", "response_deadline"))
+    for card in cards:
+        opp = opps.get(str(card.get("opportunity_id") or "")) or {}
         deadline = _parse_day(opp.get("response_deadline"))
         days_left = (deadline - today).days if deadline else None
         owner = by_email.get((card.get("employee_email") or "").lower())

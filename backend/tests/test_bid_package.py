@@ -81,6 +81,9 @@ def test_the_download_has_round_folders_and_the_email_only_what_is_due(monkeypat
         def get_document(self, i):
             return {"sharepoint_item_id": i}
 
+        def documents_by_id(self, ids):
+            return {str(i): d for i in ids if (d := self.get_document(i))}
+
     monkeypatch.setattr(rr, "get_crm_store", lambda: Crm())
     from utils import bid_files
 

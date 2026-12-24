@@ -659,3 +659,638 @@
 .cap-legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .cap-legend li { display: flex; align-items: center; gap: 8px; }
 .cap-contacts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink); }
+
+
+/* ---------------------------------------------------------------------------
+   Where a bid is: the step line under its title (app/BidSteps.tsx).
+   Six steps on one rule. A finished step is a green tick, the step you are on is
+   the only filled mark, the rest are quiet. No number badges: the order is the
+   left-to-right reading order, and the phrase under each label carries the fact.
+   --------------------------------------------------------------------------- */
+.bid-steps {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+}
+.bid-steps .bs { position: relative; min-width: 0; }
+/* The rule that joins the marks; it is green up to the step you are on. */
+.bid-steps .bs::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.bid-steps .bs.done::before { background: var(--bid-ink); }
+.bid-steps .bs:first-child::before { left: 8px; }
+.bid-steps .bs:last-child::before { right: calc(100% - 9px); }
+.bid-steps .bs button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 0 12px 0 0;
+  text-align: left;
+  border-radius: 4px;
+  color: inherit;
+}
+.bid-steps .bs button:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.bs-mark {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--background);
+  border: 1px solid var(--line);
+  color: var(--background);
+  transition: background 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
+}
+.bs.done .bs-mark { background: var(--bid-ink); border-color: var(--bid-ink); }
+.bs.now .bs-mark,
+.bs.busy .bs-mark { border-color: var(--ink); box-shadow: inset 0 0 0 4px var(--background), inset 0 0 0 9px var(--ink); }
+.bs.busy .bs-mark { box-shadow: none; }
+.bs-spin {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  border-top-color: var(--ink);
+  animation: spin 0.8s linear infinite;
+}
+.bs-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; width: 100%; }
+.bs-label { font-size: 12.5px; font-weight: 500; color: var(--muted); letter-spacing: -0.005em; }
+.bs-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.bs.done .bs-label { color: var(--ink); }
+.bs.now .bs-label,
+.bs.busy .bs-label { color: var(--ink); font-weight: 600; }
+.bs.now .bs-note,
+.bs.busy .bs-note { color: var(--ink); }
+.bid-steps .bs button:hover .bs-label { color: var(--ink); }
+.bid-steps .bs button:hover .bs-mark { border-color: var(--ink); }
+.bs.done button:hover .bs-mark { border-color: var(--bid-ink); }
+
+/* The one thing to know before anything else on this bid. A full outline in the
+   signal colour, never a stripe down one side. */
+.bid-blocker {
+  margin: 16px 0 0;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--watch) 45%, transparent);
+  background: color-mix(in srgb, var(--watch) 9%, transparent);
+}
+.bid-blocker.danger {
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+
+/* The views inside one section of a record: text tabs on a rule, one level
+   quieter than the section list beside them. */
+.sub-nav {
+  display: flex;
+  gap: 22px;
+  margin: -6px 0 22px;
+  border-bottom: 1px solid var(--line);
+}
+.sub-nav button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: color 0.14s;
+}
+.sub-nav button:hover { color: var(--ink); }
+.sub-nav button.on { color: var(--ink); }
+.sub-nav button.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink);
+}
+.sub-nav button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 3px; }
+.sn-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* In the narrow sheet the six steps keep their marks and labels; the phrases
+   under them go, since six of them do not fit. */
+@container (max-width: 720px) {
+  .bs-note { display: none; }
+  .bid-steps .bs button { padding-right: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bs-spin { animation: none; }
+}
+
+
+/* Today: tasks on bids whose response date has passed, folded away from the live list. */
+.today-stale { margin: 4px auto 26px; }
+.today-stale > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.today-stale > summary::-webkit-details-marker { display: none; }
+.today-stale > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.16s var(--ease-out);
+}
+.today-stale[open] > summary::before { transform: rotate(45deg); }
+.today-stale > summary:hover { color: var(--ink); }
+.today-stale > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 3px; }
+.today-stale-note { margin: 4px 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 68ch; }
+/* A closed bid's task is not urgent, whatever urgency it was planned with. */
+.today-stale .act,
+.today-stale .act.critical,
+.today-stale .act.high { background: var(--surface-2); border-color: var(--line); box-shadow: none; }
+.today-stale .act-title { color: var(--muted); }
+
+/* Left menu: two unlabelled groups, told apart by a rule instead of a heading. */
+.sn-group + .sn-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rail-line, var(--line)); }
+
+
+/* Pipeline: the facet controls sit behind one button, on their own row when open. */
+.fb-toggle { margin-left: auto; }
+.filterbar .fb-facets { margin-left: 0; flex-basis: 100%; justify-content: flex-end; }
+/* A response date that has passed, said in a word beside the date. */
+.dl-closed {
+  display: block;
+  margin-top: 1px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+
+/* What to submit: reference that used to sit on every row, and the rules list,
+   are one click away so the list itself reads as a list. */
+.req-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.req-fold { margin: 26px 0 0; border-top: 1px solid var(--line); padding-top: 14px; }
+.req-fold > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.req-fold > summary::-webkit-details-marker { display: none; }
+.req-fold > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.16s var(--ease-out);
+}
+.req-fold[open] > summary::before { transform: rotate(45deg); }
+.req-fold > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 3px; }
+.req-fold .req-rules { margin-top: 14px; }
+/* The rules are a plain list: a hairline between them, no coloured stripe down the side. */
+.req-rules li { padding-left: 0; border-left: 0; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.req-rules li:last-child { border-bottom: 0; padding-bottom: 0; }
+/* A warning is outlined in its signal colour, not striped down one edge. */
+.req-warn {
+  border-left: 1px solid color-mix(in srgb, var(--watch) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--watch) 45%, transparent);
+  background: color-mix(in srgb, var(--watch) 8%, transparent);
+  border-radius: var(--radius);
+}
+
+
+/* ---------------------------------------------------------------------------
+   One look per button role, across every screen.
+   Primary (.btn.primary, .act-btn): the solid green action, one per view.
+   Secondary (.mini-btn, .btn, .today-replan, .fb-btn): a quiet outline.
+   Link (.sel-link, .act-link): text only.
+   They used to differ by screen: green pills in a bid, grey boxes on Today,
+   three corner radii. Same radius, same weight, same focus ring now.
+   --------------------------------------------------------------------------- */
+.btn,
+.act-btn,
+.mini-btn,
+.today-replan,
+.fb-btn,
+.fb-select,
+.fb-clearall { border-radius: var(--radius); }
+.btn,
+.act-btn { font-weight: 500; letter-spacing: -0.005em; }
+.mini-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+.mini-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); border-color: var(--muted); }
+.today-replan { color: var(--ink); font-weight: 500; }
+.btn:focus-visible,
+.act-btn:focus-visible,
+.mini-btn:focus-visible,
+.today-replan:focus-visible,
+.fb-btn:focus-visible,
+.fb-pill:focus-visible,
+.dt-btn:focus-visible,
+.rn-item:focus-visible,
+.sn-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* The bid panel's footer: the action on the left, what it means on the right, and room
+   for the sentence to wrap instead of running under the button. */
+.detail-foot .foot-note { max-width: 62ch; text-align: right; line-height: 1.45; }
+
+
+/* ============================================================================
+   COLLECCT 2 — the visual foundation (2026-12-25)
+   ----------------------------------------------------------------------------
+   One block, after everything else, so it wins over the layered legacy sheet.
+   What it changes and why:
+
+   Colour   The greys were flat and close together (#0f0f0f / #1f1f1f / #292929),
+            so panels did not separate and everything read as one slab. The new
+            neutrals carry a slight cool tint and three clear steps: page, card,
+            raised. Light mode gets a soft page behind white cards for the same
+            reason. The green is unchanged: it is the brand and the "go" signal.
+   Type     Body up from 13px to 14px. The small UPPERCASE letter-spaced labels
+            (table heads, section titles, card titles, badges) are sentence case
+            now: they were the main reason the app read as cramped and shouty.
+   Shape    One 8px radius for controls, 12px for cards. No coloured stripe down
+            the side of a selected row or menu item; selection is a filled row.
+   Space    Taller table rows, roomier cards and page gutters.
+   ============================================================================ */
+:root {
+  --background: #f5f6f7;
+  --foreground: #14171a;
+  --card: #ffffff;
+  --card-foreground: #14171a;
+  --popover: #ffffff;
+  --popover-foreground: #14171a;
+  --muted-surface: #eef0f2;
+  --muted-foreground: #5b6570;
+  --accent-surface: #eef0f2;
+  --accent-foreground: #14171a;
+  --border: #e1e4e8;
+  --input: #d5d9de;
+  --radius: 8px;
+  --radius-card: 12px;
+  --shadow-2xs: 0 1px 2px rgb(16 24 40 / 0.04);
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / 0.05), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-md: 0 4px 10px -2px rgb(16 24 40 / 0.08), 0 12px 28px -6px rgb(16 24 40 / 0.10);
+  --shadow-lg: 0 10px 20px -6px rgb(16 24 40 / 0.10), 0 28px 56px -12px rgb(16 24 40 / 0.16);
+}
+.dark {
+  --background: #0d0f11;
+  --foreground: #eceef1;
+  --card: #15181b;
+  --card-foreground: #eceef1;
+  --popover: #1b1f23;
+  --popover-foreground: #eceef1;
+  --muted-surface: #1d2125;
+  --muted-foreground: #9ba4ae;
+  --accent-surface: #1d2125;
+  --accent-foreground: #eceef1;
+  --border: #262b30;
+  --input: #30363c;
+  --primary: #0b7a5b;
+  --shadow-2xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 6px rgb(0 0 0 / 0.24);
+  --shadow-md: 0 6px 14px -4px rgb(0 0 0 / 0.4), 0 16px 32px -8px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 12px 24px -8px rgb(0 0 0 / 0.5), 0 32px 64px -16px rgb(0 0 0 / 0.5);
+}
+
+html,
+body { font-size: 14px; line-height: 1.5; letter-spacing: -0.003em; }
+::selection { background: color-mix(in srgb, var(--primary) 30%, transparent); color: var(--foreground); }
+
+/* ---- the left menu ------------------------------------------------------ */
+.sidenav { width: 236px; background: var(--card); }
+.sn-top { height: 60px; padding: 0 12px 0 20px; }
+.sn-brand { font-size: 19px; font-weight: 600; letter-spacing: -0.025em; }
+.sn-nav { padding: 8px 12px 12px; }
+.sn-item {
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  font-weight: 500;
+}
+.sn-item:hover { background: var(--muted-surface); color: var(--foreground); }
+.sn-item.on { background: var(--muted-surface); color: var(--foreground); font-weight: 600; box-shadow: none; }
+.sn-item.on svg { color: var(--bid-ink); }
+.sn-user { padding: 12px; }
+
+/* ---- page titles -------------------------------------------------------- */
+.today-head h1,
+.ops-head h1,
+.dash-head h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; }
+.list-head h2,
+.cp-head h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+.today-sub { font-size: 14px; margin-top: 6px; }
+
+/* ---- section labels: sentence case, never shouted ----------------------- */
+.sec-title,
+.rc-title,
+.today-section h2,
+.verdict-card .vl,
+.act-kind,
+.opp-table thead th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sec-title { font-size: 13px; font-weight: 600; color: var(--foreground); margin: 32px 0 12px; }
+.sec-title.first { margin-top: 4px; }
+.rc-title { font-size: 12.5px; font-weight: 600; color: var(--muted-foreground); margin-bottom: 10px; }
+.today-section h2 { font-size: 13.5px; font-weight: 600; color: var(--foreground); margin-bottom: 12px; }
+.today-section.overdue h2 { color: var(--danger); }
+.verdict-card .vl { font-size: 12px; color: var(--muted-foreground); }
+
+/* ---- the opportunities table ------------------------------------------- */
+.pipeline { background: var(--background); }
+.filterbar { padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--border); }
+.fb-pill {
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  border-color: transparent;
+  background: transparent;
+}
+.fb-pill:hover { background: var(--muted-surface); color: var(--foreground); }
+.fb-pill.on { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
+.fb-pill-ct { font-size: 12px; opacity: 0.7; }
+.list-head { padding: 22px 24px 16px; background: var(--card); }
+.search { padding: 10px 14px; border-radius: var(--radius); font-size: 14px; border-color: var(--input); background: var(--card); }
+.search:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent); }
+.opp-table { font-size: 14px; background: var(--card); }
+.opp-table thead th {
+  padding: 11px 16px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.opp-table td { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.opp-table .ot-title { font-size: 14px; font-weight: 500; }
+.opp-table .ot-sub { font-size: 12px; margin-top: 2px; }
+.opp-table .col-agency { font-size: 12.5px; letter-spacing: 0; }
+.opp-table tbody tr.opp-row:hover { background: var(--muted-surface); }
+.opp-table tbody tr.opp-row.sel { background: color-mix(in srgb, var(--primary) 10%, var(--card)); box-shadow: none; }
+
+/* ---- badges: a word in a soft chip, sentence case ----------------------- */
+.badge {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 2px 9px;
+  border-radius: 6px;
+}
+.src-tag { border-radius: 6px; font-size: 11.5px; letter-spacing: 0; text-transform: none; }
+.act-kind { font-size: 11.5px; font-weight: 500; padding: 2px 8px; border-radius: 6px; }
+
+/* ---- buttons ------------------------------------------------------------ */
+.btn { padding: 9px 16px; font-size: 14px; }
+.btn.primary { box-shadow: var(--shadow-2xs); }
+.act-btn { padding: 7px 14px; font-size: 13px; }
+.mini-btn { padding: 6px 12px; font-size: 13px; }
+.seg { border-radius: var(--radius); }
+.seg-btn { border-radius: 6px; font-size: 13px; }
+
+/* ---- Today -------------------------------------------------------------- */
+.today { padding: 32px 40px 48px; background: var(--background); }
+.today > * { max-width: 1040px; }
+.act {
+  padding: 16px 18px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-2xs);
+}
+.act-title { font-size: 14.5px; font-weight: 600; }
+.act-reason { font-size: 13.5px; margin-top: 4px; }
+.today-list { gap: 10px; }
+.act.critical { background: color-mix(in oklab, var(--danger) 7%, var(--card)); border-color: color-mix(in oklab, var(--danger) 30%, var(--border)); }
+.act.high { background: color-mix(in oklab, var(--watch) 6%, var(--card)); border-color: color-mix(in oklab, var(--watch) 26%, var(--border)); }
+
+/* ---- a bid: a full page, not a panel sliding over the list --------------- */
+.detail { width: 100%; border-left: 0; box-shadow: none; background: var(--background); }
+.detail-resize { display: none; }
+.sheet-actions { top: 18px; right: 24px; }
+.sheet-btn { border-radius: var(--radius); color: var(--muted-foreground); }
+.sheet-btn:hover { background: var(--muted-surface); color: var(--foreground); }
+.detail-head { padding: 22px 40px 0; background: var(--card); }
+.detail-head.record-head { padding-bottom: 22px; }
+.detail h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; max-width: 900px; }
+.dh-sub { font-size: 13px; margin-top: 8px; }
+.sheet-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px -8px;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.sheet-back:hover { background: var(--muted-surface); color: var(--foreground); }
+.sheet-back:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.record-grid { grid-template-columns: 208px minmax(0, 1fr) 320px; background: var(--background); }
+.record-grid.no-rail { grid-template-columns: 208px minmax(0, 1fr); }
+.record-nav { padding: 20px 12px; gap: 2px; border-right: 0; }
+.rn-item { padding: 9px 12px; border-radius: var(--radius); font-size: 14px; }
+.rn-item:hover { background: var(--muted-surface); }
+.rn-item.on { background: var(--card); color: var(--foreground); font-weight: 600; box-shadow: var(--shadow-sm); }
+.rn-count { font-size: 11.5px; border: 0; background: var(--muted-surface); padding: 1px 7px; }
+.record-main { padding: 24px 32px 40px; }
+/* The reading column is a card on the page, capped so a line is never a screen wide. */
+.record-main > * { max-width: 860px; }
+.record-main {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  margin: 20px 0;
+}
+.record-rail { border-left: 0; padding: 20px 20px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.rail-card { border-radius: var(--radius-card); padding: 14px 16px; box-shadow: var(--shadow-2xs); }
+.detail-foot { padding: 14px 40px; background: var(--card); box-shadow: 0 -1px 0 var(--border); border-top: 0; }
+.bid-steps { margin-top: 22px; }
+.bs-label { font-size: 13.5px; }
+.bs-note { font-size: 12.5px; }
+.bid-blocker { font-size: 13.5px; padding: 10px 14px; }
+.sub-nav button { font-size: 14px; }
+
+/* ---- what to submit ------------------------------------------------------ */
+.req-count { font-size: 15px; }
+.req-title { font-size: 14.5px; }
+.req-item { padding: 14px 0; }
+.req-package { border-radius: var(--radius-card); }
+.req-muted { font-size: 13.5px; }
+
+/* The narrow container (a small window): the reading card loses its side margins. */
+@container record (max-width: 900px) {
+  .record-main { margin: 12px; border-radius: var(--radius); }
+  .record-rail { padding: 12px; }
+}
+
+/* A bid is a page: the list's filter row does not belong above it. */
+body:has(.detail.open) .filterbar { display: none; }
+
+
+/* Every small label in the app, in sentence case. Generated from the rules that set
+   text-transform: uppercase, so no screen keeps the old shouted labels. Capitals with wide
+   letter-spacing at 10px were the single biggest source of visual noise. */
+.brand .sub,
+.nav-label,
+.rstat .l,
+.opp-table thead th,
+.sort-label,
+.cd-wd,
+.cd-today,
+.dt-label,
+.am-role,
+.cp-status,
+.cb-h,
+.badge,
+.verdict-card .vl,
+.kv .k,
+.sec-title,
+.risk-label,
+.risk-sev,
+.rec-manual,
+.pill,
+.doc-type,
+.gc-tag,
+.view-table thead th,
+.mail-label,
+.dash-col-head,
+.agenda-label,
+.crm-tag,
+.aof-label,
+.dcal-wd,
+.sn-label,
+.sn-urole,
+.today-section h2,
+.act-kind,
+.today-upcoming-label,
+.ops-panel h2,
+.ops-intake h2,
+.auth-sources,
+.auth-label,
+.auth-or span,
+.auth-working,
+.auth-kv dt,
+.rd-btn,
+.nudge-why-label,
+.nudge-field-label,
+.nudge-last-label,
+.rc-title,
+.dl-table th,
+.wc-picked-label,
+.wc-label,
+.lib-status,
+.lib-sheet h4,
+.wf-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+/* The few that are headings of a section, not labels, keep their own size. */
+.sec-title { font-size: 13px; }
+.today-section h2 { font-size: 13.5px; }
+.rc-title,
+.opp-table thead th { font-size: 12.5px; }
+
+/* The icon-only menu (collapsed by choice, or by itself in a narrow window). The new
+   wider menu above must not apply here: it left a 236px column holding only icons. */
+.sidenav.collapsed { width: 64px; }
+.sidenav.collapsed .sn-top { height: 76px; padding: 8px 0; }
+.sidenav.collapsed .sn-nav { padding: 8px 10px 12px; }
+.sidenav.collapsed .sn-item { justify-content: center; padding: 10px 0; gap: 0; }
+.sidenav.collapsed .sn-user { padding: 10px 8px; }
+@media (max-width: 1100px) {
+  .sidenav { width: 64px; }
+  .sidenav .sn-top { height: 76px; padding: 8px 0; }
+  .sidenav .sn-nav { padding: 8px 10px 12px; }
+  .sidenav .sn-item { justify-content: center; padding: 10px 0; gap: 0; }
+  .sidenav .sn-user { padding: 10px 8px; }
+}
+
+
+/* The light / dark switch, pinned above the account button at the foot of the menu. */
+.sn-theme { flex-shrink: 0; padding: 0 12px 10px; }
+.sidenav.collapsed .sn-theme { padding: 0 10px 8px; }
+@media (max-width: 1100px) { .sidenav .sn-theme { padding: 0 10px 8px; } }
+
+/* The switch is an icon alone: a sun or a moon needs no caption. */
+.sn-theme-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  transition: background 0.14s, color 0.14s;
+}
+.sn-theme-btn:hover { background: var(--muted-surface); color: var(--foreground); }
+.sn-theme-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.sidenav.collapsed .sn-theme { display: flex; justify-content: center; }
+@media (max-width: 1100px) { .sidenav .sn-theme { display: flex; justify-content: center; } }
+
+
+/* ---- the logo ------------------------------------------------------------ */
+.logo { display: inline-flex; align-items: center; gap: 0.42em; color: var(--foreground); line-height: 1; }
+.logo-mark { flex-shrink: 0; display: block; }
+.logo-word { font-family: var(--font-sans); font-weight: 600; letter-spacing: -0.035em; white-space: nowrap; }
+.sn-brand { display: flex; align-items: center; }
+/* Icon-only menu: the mark alone. */
+.sidenav.collapsed .logo-word { display: none; }
+@media (max-width: 1100px) {
+  .sidenav .logo-word { display: none; }
+  .sidenav .sn-word::before { content: none; }
+}

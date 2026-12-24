@@ -147,7 +147,7 @@ export default function DashboardView({
         key: "capture",
         count: bidState.captureNotStarted,
         label: "Capture not started",
-        why: "Live pursuits with no capture documents produced yet.",
+        why: "Live bids with no capture documents produced yet.",
         tone: "bid",
         status: "Bid",
       });
@@ -249,7 +249,7 @@ export default function DashboardView({
           <section className="ops-panel ops-blockers" aria-labelledby="ops-blockers-h">
             <h2 id="ops-blockers-h">Where it&apos;s stuck</h2>
             {loading && bids.length === 0 ? (
-              <p className="ops-empty">Reading your pursuits…</p>
+              <p className="ops-empty">Reading your bids…</p>
             ) : blockers.length === 0 ? (
               <p className="ops-empty">
                 Nothing is waiting on a person. Every pursuit has been decided and every live one

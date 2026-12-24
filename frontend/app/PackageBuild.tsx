@@ -72,14 +72,14 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
         {noStorage && !building
           ? "Connect SharePoint or Google Drive on the Library page first. The package's files are saved there."
           : building
-          ? `${p.stage ?? "Starting"}… Writing every round takes 20 to 30 minutes. You can leave this page.`
+          ? `${p.stage ?? "Starting"}… Writing every document takes 20 to 30 minutes. You can leave this page.`
           : failed && p.error
             ? p.error
             : built && missing.length
-              ? `The package is built, but ${missing.length} ${missing.length === 1 ? "document was" : "documents were"} not written: ${missing.join(", ")}.`
+              ? `The documents are written, except ${missing.length} $that could not be: ${missing.join(", ")}.`
             : built
-              ? `Whole package built${mins ? ` in ${mins} minutes` : ""}. Its scores are on the Scorecard tab.`
-              : `Write every round of this bid from one plan, so each document tells the same story, then score the drafts.`}
+              ? `Every document written${mins ? ` in ${mins} minutes` : ""}. What still needs fixing is under Review.`
+              : `Write every document this bid needs from one plan, so each tells the same story, then check the drafts.`}
         {!building && !noStorage && alsoPrices}
       </span>
       {!building && (
@@ -106,7 +106,7 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
             </>
           ) : (
             <button className="btn primary" onClick={() => (noStorage ? setConnectOpen(true) : build.mutate(false))}>
-              {failed ? "Try again" : "Build the whole package"}
+              {failed ? "Try again" : "Write the documents"}
             </button>
           )}
         </div>

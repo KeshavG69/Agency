@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import Logo from "@/components/Logo";
 
 /**
  * The shared frame for every surface outside the console: sign in, sign up, password
@@ -56,7 +57,7 @@ export default function AuthShell({
       <aside className="auth-aside">
         <div>
           <div className="auth-word">
-            Collecct<span className="dot">.</span>
+            <Logo size={34} />
           </div>
           <p className="auth-tag">
             The capture console for government business development.

@@ -184,15 +184,16 @@ function Item({
               <button className="req-title" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
                 {item.title}
               </button>
-              <span className="req-kind">{KIND_LABEL[item.kind] ?? "Other"}</span>
-              {item.page_limit && <span className="req-limit">{item.page_limit}</span>}
-              {owner && <span className={`req-owner ${item.files.length ? "ok" : ""}`}>{item.files.length ? "Uploaded" : owner.label}</span>}
-              {item.gen_status && WRITE_STATE[item.gen_status] && <span className="req-owner">{WRITE_STATE[item.gen_status]}</span>}
-              {item.pages != null && item.gen_status === "written" && <span className="req-limit">About {item.pages} pages</span>}
+              {/* One status per line. What kind of document it is, its page limit and its
+                  length are reference: they are a click away, under the title. */}
+              {item.gen_status && WRITE_STATE[item.gen_status] ? (
+                <span className={`req-owner ${item.gen_status === "written" ? "ok" : ""}`}>{WRITE_STATE[item.gen_status]}</span>
+              ) : owner ? (
+                <span className={`req-owner ${item.files.length ? "ok" : ""}`}>{item.files.length ? "Uploaded" : owner.label}</span>
+              ) : null}
               {!item.verified && <span className="req-flag" title="We couldn't find these exact words in the files">Check this</span>}
               {item.dropped_by_reread && <span className="req-flag">No longer listed</span>}
             </div>
-            {item.detail && <p className="req-detail">{item.detail}</p>}
           </>
         )}
 
@@ -227,7 +228,11 @@ function Item({
         )}
         {item.gen_error && <p className="req-detail">{item.gen_error}</p>}
 
-        {!editing && production === "price" && <PriceWithPriceIQ oppId={oppId} item={item} onRow={onRow} />}
+        {!editing && production === "price" && (
+          <div data-step="price">
+            <PriceWithPriceIQ oppId={oppId} item={item} onRow={onRow} />
+          </div>
+        )}
 
         {!editing && (owner || production === "write") && (
           <div className="req-row-actions">
@@ -265,6 +270,12 @@ function Item({
 
         {open && !editing && (
           <div className="req-more">
+            <p className="req-meta">
+              <span className="req-kind">{KIND_LABEL[item.kind] ?? "Other"}</span>
+              {item.page_limit && <span className="req-limit">{item.page_limit}</span>}
+              {item.pages != null && item.gen_status === "written" && <span className="req-limit">About {item.pages} pages</span>}
+            </p>
+            {item.detail && <p className="req-detail">{item.detail}</p>}
             {item.quote && (
               <p className="req-quote">
                 “{item.quote}”{item.source_ref ? ` — ${item.source_ref}` : ""}
@@ -328,7 +339,7 @@ function EmailPanel({ opp, row, onRow, canDownload }: { opp: Opportunity; row: P
 
   return (
     <>
-      <div className="sec-title">Send it</div>
+      <div className="sec-title" data-step="send">Send it</div>
       {portal && <p className="req-muted">The solicitation says to submit by: {row.submission?.method}. The email below may not be needed.</p>}
       {!email ? (
         <button className="btn primary" disabled={write.isPending || files.length === 0} onClick={() => write.mutate()}>
@@ -608,33 +619,14 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
         </p>
       )}
 
-      {(r.pass_fail_rules ?? []).length > 0 && (
-        <>
-          <div className="sec-title first">Must not miss</div>
-          <ul className="req-rules">
-            {r.pass_fail_rules!.map((p, i) => (
-              <li key={i}>
-                <span>{p.rule}</span>
-                {!p.verified && <span className="req-flag">Check this</span>}
-                {p.quote && (
-                  <span className="lib-fact-q">
-                    “{p.quote}”{p.source_ref ? ` — ${p.source_ref}` : ""}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      <div className="sec-title">What to submit</div>
+      <div className="sec-title first">What to submit</div>
       {rounds.map((round) => (
         <div key={round.name ?? "all"}>
           {round.name && (
             <h3 className="cap-area-name sc-round-head">
               {round.name}{" "}
               <span className={`req-owner${round.dueNow ? " ok" : ""}`}>
-                {round.dueNow ? "Submit now" : "Prepared for later — do not submit yet"}
+                {round.dueNow ? "Due now" : "For a later step. Do not send yet"}
               </span>
             </h3>
           )}
@@ -648,7 +640,7 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
       {replaced.length > 0 && (
         <details className="req-muted">
           <summary>
-            {replaced.length} {replaced.length === 1 ? "line" : "lines"} replaced by the package&apos;s sections
+            {replaced.length} earlier {replaced.length === 1 ? "line" : "lines"}, now covered by the documents above
           </summary>
           <ul className="req-list">
             {replaced.map((i) => (
@@ -675,6 +667,27 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
       </form>
 
       {started && <EmailPanel key={String(r.email?.subject)} opp={opp} row={r} onRow={setRow} canDownload={access?.can_download ?? false} />}
+
+      {(r.pass_fail_rules ?? []).length > 0 && (
+        <details className="req-fold">
+          <summary>
+            Rules that can get an offer rejected <span className="today-count">{r.pass_fail_rules!.length}</span>
+          </summary>
+          <ul className="req-rules">
+            {r.pass_fail_rules!.map((p, i) => (
+              <li key={i}>
+                <span>{p.rule}</span>
+                {!p.verified && <span className="req-flag">Check this</span>}
+                {p.quote && (
+                  <span className="lib-fact-q">
+                    “{p.quote}”{p.source_ref ? ` — ${p.source_ref}` : ""}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <div className="sec-title">How to submit</div>
       <div className="req-facts">

@@ -174,14 +174,35 @@ export default function TodayView({
   if (planQ.isPending) return <div className="today-empty">Working out your day…</div>;
   if (!plan) return <div className="today-empty">Couldn&apos;t load your plan.</div>;
 
-  const nothingLeft = plan.overdue.length === 0 && plan.today.length === 0;
+  // A task about a bid whose response date has passed is not today's work: most are calls on
+  // solicitations that closed weeks ago. Left in the main list they turned it into forty
+  // identical red cards, which hid the handful that are live. They are kept, one fold away.
+  const closed = (a: ActionItem) => a.closes_in_days != null && a.closes_in_days < 0;
+  const overdue = plan.overdue.filter((a) => !closed(a));
+  const today = plan.today.filter((a) => !closed(a));
+  const stale = [...plan.overdue, ...plan.today].filter(closed);
+  // What cannot wait is read first, on its own, so it is never one card among many.
+  const first = today.filter((a) => a.urgency === "critical");
+  const rest = today.filter((a) => a.urgency !== "critical");
+  const nothingLeft = overdue.length === 0 && today.length === 0;
 
   return (
     <div className="today">
       <div className="today-head">
         <div>
           <h1>Today</h1>
-          <div className="today-sub">{summary(plan)}</div>
+          <div className="today-sub">
+            {nothingLeft
+              ? "You're clear."
+              : [
+                  overdue.length ? `${overdue.length} overdue` : "",
+                  first.length ? `${first.length} can't wait` : "",
+                  rest.length ? `${rest.length} ${first.length || overdue.length ? "more " : ""}for today` : "",
+                  stale.length ? `${stale.length} on closed bids` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+          </div>
         </div>
         <div className="today-actions">
           <button
@@ -208,21 +229,45 @@ export default function TodayView({
         </div>
       ) : (
         <>
-          {plan.overdue.length > 0 && (
-            <Section title="Overdue" count={plan.overdue.length} tone="overdue">
-              {plan.overdue.map((a) => (
+          {overdue.length > 0 && (
+            <Section title="Overdue" count={overdue.length} tone="overdue">
+              {overdue.map((a) => (
                 <ActionCard key={a.id} action={a} handlers={handlers} busy={busyId === a.id} />
               ))}
             </Section>
           )}
-          {plan.today.length > 0 && (
-            <Section title="Today" count={plan.today.length}>
-              {plan.today.map((a) => (
+          {first.length > 0 && (
+            <Section title="Do first" count={first.length}>
+              {first.map((a) => (
+                <ActionCard key={a.id} action={a} handlers={handlers} busy={busyId === a.id} />
+              ))}
+            </Section>
+          )}
+          {rest.length > 0 && (
+            <Section title={first.length ? "Then today" : "Today"} count={rest.length}>
+              {rest.map((a) => (
                 <ActionCard key={a.id} action={a} handlers={handlers} busy={busyId === a.id} />
               ))}
             </Section>
           )}
         </>
+      )}
+
+      {stale.length > 0 && (
+        <details className="today-stale">
+          <summary>
+            On bids that have already closed <span className="today-count">{stale.length}</span>
+          </summary>
+          <p className="today-stale-note">
+            The response date on these has passed. Dismiss the ones that no longer matter; keep any
+            where the customer extended the deadline.
+          </p>
+          <ul className="today-list">
+            {stale.map((a) => (
+              <ActionCard key={a.id} action={a} handlers={handlers} busy={busyId === a.id} />
+            ))}
+          </ul>
+        </details>
       )}
 
       {plan.upcoming.length > 0 && (
@@ -267,17 +312,6 @@ function Section({
       <ul className="today-list">{children}</ul>
     </section>
   );
-}
-
-function summary(plan: TodayPlan): string {
-  const bits: string[] = [];
-  if (plan.counts.overdue) bits.push(`${plan.counts.overdue} overdue`);
-  if (plan.counts.today) bits.push(`${plan.counts.today} for today`);
-  if (!bits.length) return "You're clear.";
-  const critical = plan.counts.critical
-    ? ` · ${plan.counts.critical} can't wait`
-    : "";
-  return bits.join(" · ") + critical;
 }
 
 /** "Tue 12" — the coming-up strip is a shape, not a schedule, so short labels are enough. */

@@ -138,11 +138,18 @@ export default function FilterBar({
 }) {
   const active = activeFacetCount(facets);
   const set = (patch: Partial<Facets>) => onFacets({ ...facets, ...patch });
+  // Six controls stood in a row above the list whether or not anyone was filtering. They now
+  // sit behind one button, which opens by itself while any of them is set.
+  const [open, setOpen] = useState(false);
+  const shown = open || active > 0;
+  // A state nobody is in (nothing being read, no capture running) is not worth a filter.
+  const transient = new Set(["ingesting", "processing"]);
+  const pills = filters.filter((f) => !transient.has(f.key) || (counts[f.key] ?? 0) > 0 || filter === f.key);
 
   return (
     <div className="filterbar">
       <div className="fb-decisions">
-        {filters.map((f) => (
+        {pills.map((f) => (
           <button
             key={f.key}
             className={`fb-pill ${filter === f.key ? "on" : ""}`}
@@ -154,6 +161,17 @@ export default function FilterBar({
         ))}
       </div>
 
+      <button
+        type="button"
+        className={`fb-btn fb-toggle ${active ? "on" : ""}`}
+        aria-expanded={shown}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Filters
+        {active > 0 && <span className="fb-badge">{active}</span>}
+      </button>
+
+      {shown && (
       <div className="fb-facets">
         <MultiPicker
           label="Agency"
@@ -209,6 +227,7 @@ export default function FilterBar({
           </button>
         )}
       </div>
+      )}
     </div>
   );
 }

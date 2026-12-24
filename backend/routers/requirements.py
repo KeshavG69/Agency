@@ -406,6 +406,8 @@ def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool =
     crm = get_crm_store()
     out: list[tuple[str, bytes]] = []
     used: set[str] = set()
+    # Every file's record in one query, not one query per file.
+    docs = crm.documents_by_id([f["id"] for i in row.get("items") or [] for f in i.get("files") or []])
     for item in row.get("items") or []:
         if due_only and not item.get("due_now", True):
             continue
@@ -414,7 +416,7 @@ def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool =
             tag = "Submit now" if item.get("due_now", True) else "Prepared for later"
             prefix = f"Phase {item.get('phase_order') or ''} - {tag}/".replace("  ", " ")
         for f in item.get("files") or []:
-            doc = crm.get_document(f["id"])
+            doc = docs.get(str(f["id"]))
             if not doc or not doc.get("sharepoint_item_id"):
                 continue
             base, ext = os.path.splitext(f["title"])

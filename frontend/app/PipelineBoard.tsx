@@ -11,7 +11,7 @@ type ColKey = "new" | "Watch" | "Bid" | "No-Bid";
 // Left to right is the journey: not looked at yet → keep an eye on → pursue. No-bid sits last
 // so the eye lands on the live work first.
 const COLUMNS: { key: ColKey; label: string; hint: string }[] = [
-  { key: "new", label: "Awaiting analysis", hint: "No verdict yet" },
+  { key: "new", label: "Not analysed", hint: "No decision yet" },
   { key: "Watch", label: "Watch", hint: "Revisit later" },
   { key: "Bid", label: "Bid", hint: "Pursue" },
   { key: "No-Bid", label: "No-bid", hint: "Passed" },

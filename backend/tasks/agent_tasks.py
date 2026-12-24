@@ -131,18 +131,16 @@ def _research_company(task: dict) -> dict:
     # Facts are per-contact, so apply the company's details to everyone on that domain —
     # one lookup, the whole org's network improved.
     facts = get_facts_store()
-    written = 0
-    for email in _emails_on_domain(org, domain):
-        written += sum(
-            1
-            for outcome in facts.record_many(
-                org, email,
-                [("company", result.name), ("industry", result.industry),
-                 ("website", result.website), ("linkedin", result.linkedin)],
-                evidence,
-            ).values()
-            if outcome.stored
-        )
+    # The batch form (two queries and one write for everyone on the domain) applies the same
+    # three rules as recording one fact at a time, which was about 16 round trips per contact.
+    tally = facts.record_bulk(org, [
+        (email, field, value, evidence)
+        for email in _emails_on_domain(org, domain)
+        for field, value in (("company", result.name), ("industry", result.industry),
+                             ("website", result.website), ("linkedin", result.linkedin))
+        if value
+    ])
+    written = tally.get("applied", 0) + tally.get("proposed", 0)
 
     updated = 0
     try:

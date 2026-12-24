@@ -146,11 +146,35 @@ class TaskStore:
         subject_ids: Sequence[str], reason: str, **kwargs,
     ) -> int:
         """Queue a batch, skipping anything already queued or inside its stand-down."""
-        return sum(
-            1
-            for sid in dict.fromkeys(subject_ids)  # de-dup, order preserved
-            if sid and self.enqueue(organization_id, kind, subject_type, sid, reason, **kwargs)
-        )
+        # The same rules as enqueue (skip what is queued and unfinished, skip what finished
+        # inside its stand-down), checked for the whole batch in two queries and written in
+        # one insert. One by one it was up to three round trips per subject.
+        org = (organization_id or "").strip()
+        sids = list(dict.fromkeys((s or "").strip().lower() for s in subject_ids if (s or "").strip()))
+        if not org or not kind or not sids:
+            return 0
+        priority, budget = kwargs.get("priority"), kwargs.get("budget", 4)
+        due_at, cooldown_days = kwargs.get("due_at"), kwargs.get("cooldown_days", 0)
+        added = 0
+        for n in range(0, len(sids), 500):
+            part = sids[n:n + 500]
+            scope = {"organization_id": org, "kind": kind, "subject.id": {"$in": part}}
+            skip = {r["subject"]["id"] for r in self.tasks.find({**scope, "finished_at": None}, {"subject.id": 1})}
+            if cooldown_days > 0:
+                since = _utc_now() - timedelta(days=cooldown_days)
+                skip |= {r["subject"]["id"] for r in self.tasks.find({**scope, "finished_at": {"$gte": since}},
+                                                                    {"subject.id": 1})}
+            now = _utc_now()
+            docs = [{
+                "organization_id": org, "kind": kind, "subject": {"type": subject_type, "id": sid},
+                "reason": reason or "", "priority": PRIORITY["sweep"] if priority is None else priority,
+                "budget": budget, "due_at": due_at or now, "lease_until": None, "attempts": 0,
+                "finished_at": None, "outcome": None, "created_at": now,
+            } for sid in part if sid not in skip]
+            if docs:
+                self.tasks.insert_many(docs, ordered=False)
+                added += len(docs)
+        return added
 
     # --- taking work off the list ---------------------------------------------------
 
@@ -245,9 +269,9 @@ class TaskStore:
             "attempts": {"$gte": MAX_ATTEMPTS},
             "$or": [{"lease_until": None}, {"lease_until": {"$lt": now}}],
         }))
-        for doc in stale:
-            self.tasks.update_one(
-                {"_id": doc["_id"], "finished_at": None},
+        if stale:  # one update for all of them
+            self.tasks.update_many(
+                {"_id": {"$in": [d["_id"] for d in stale]}, "finished_at": None},
                 {"$set": {
                     "finished_at": now,
                     "outcome": f"Gave up after {MAX_ATTEMPTS} attempts: never reported back.",
