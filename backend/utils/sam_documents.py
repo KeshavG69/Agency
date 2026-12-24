@@ -112,6 +112,8 @@ _VERSION_TOKENS = re.compile(
     r"|\b(final|draft|updated?|revised|corrected|clean|redline|copy)\b"
     r"|\(\s*\d+\s*\)"
     r"|\b\d{1,2}[-_/.]\d{1,2}[-_/.]\d{2,4}\b|\b20\d{2}[-_.]?\d{2}[-_.]?\d{2}\b"
+    # the same dates once underscores have become spaces ("12_23_2026" is read as "12 23 2026")
+    r"|\b\d{1,2}\s\d{1,2}\s20\d{2}\b"
     r"|\b\d{1,2}[-\s]*(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[-\s,]*(\d{2,4})?\b"
     r"|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[-\s]*\d{1,2}(st|nd|rd|th)?,?[-\s]*\d{2,4}\b"
     r"|(?<=[a-z])v\d{1,3}\b"
@@ -165,12 +167,57 @@ def _ext(name: str) -> str:
     return (m.group(1) if m else "").lower()
 
 
+# Different words for the same document. Agencies rename a file between a draft and an amendment
+# ("Statement of Work" becomes "SOW", "Solicitation" becomes "RFP"); the document is the same.
+_SAME_DOCUMENT = (
+    (re.compile(r"\bperformance\s+work\s+statement\b"), "pws"),
+    (re.compile(r"\bstatement\s+of\s+work\b"), "sow"),
+    (re.compile(r"\bstatement\s+of\s+objectives?\b"), "soo"),
+    (re.compile(r"\brequest\s+for\s+proposals?\b|\bsolicitation\b"), "rfp"),
+    (re.compile(r"\brequest\s+for\s+quot\w*\b"), "rfq"),
+    (re.compile(r"\bquestions?\s+(and|&)\s+(answers?|responses?)\b|\bq\s*&\s*a\b|\bqas?\b"), "qa"),
+)
+# A number or letter that belongs to the word before it: "Attachment 1" and "Attachment 2" are
+# two documents, "Exhibit A" and "Exhibit B" are two documents.
+_LABELS = frozenset({"attachment", "attach", "att", "exhibit", "appendix", "annex", "enclosure", "encl",
+                     "section", "volume", "vol", "tab", "part", "phase", "task", "clin", "sf", "form",
+                     "table", "figure", "schedule", "addendum", "item"})
+
+
 def _base(name: str) -> str:
-    """A version-insensitive key: same document across amendments/revisions -> same key."""
-    stem = re.sub(r"\.[A-Za-z0-9]{1,5}\s*$", "", name or "")
-    stem = _VERSION_TOKENS.sub(" ", _words(stem))
-    stem = re.sub(r"[^a-z0-9]+", " ", stem.lower())
-    return re.sub(r"\s+", " ", stem).strip()
+    """A version-insensitive key: the same document across drafts, amendments and revisions gives
+    the same key. "" when the name gives the file no identity of its own, or it is a standard
+    form (each amendment's SF 30 is its own document): the caller then keeps it as unique.
+
+    Built from the name's meaningful words, in any order, after dropping what changes between
+    versions: dates, version numbers ("v1.7"), status words ("Draft", "Final", "Updates",
+    "Amendment 2"), the solicitation number and file extensions left inside the name."""
+    stem = re.sub(r"\.(pdf|docx?|xlsx?|pptx?|csv|txt|rtf|zip|html?)\b", " ", name or "", flags=re.I)
+    words = _words(stem)
+    words = re.sub(r"\bv\s*\d+(\.\d+)+\b|\b\d+\.\d+(\.\d+)*\b", " ", words, flags=re.I)  # v1.7, 2.0
+    words = re.sub(r"\bupdates\b", " ", words, flags=re.I)
+    words = _VERSION_TOKENS.sub(" ", words).lower()
+    for pattern, short in _SAME_DOCUMENT:
+        words = pattern.sub(f" {short} ", words)
+    tokens = re.findall(r"[a-z0-9]+", words)
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if t in _LABELS and nxt and (nxt.isdigit() or len(nxt) == 1 or re.fullmatch(r"[ivx]{1,4}", nxt)):
+            out.append(t + nxt.lstrip("0") if nxt.isdigit() and nxt.strip("0") else t + nxt)
+            i += 2
+            continue
+        i += 1
+        if len(t) >= 8 and sum(c.isdigit() for c in t) >= 4:
+            continue  # the solicitation number: on every file, and written differently each time
+        if len(t) == 1 and not t.isdigit():
+            continue
+        out.append(t)
+    if any(re.fullmatch(r"sf\d+", t) for t in out):
+        return ""  # a standard form: never "an older version" of another amendment's form
+    return " ".join(sorted(set(out)))
 
 
 def _tier(name: str) -> int:
@@ -361,21 +408,24 @@ def select_attachments(raw: list[dict]) -> list[Attachment]:
 
     candidates = [a for a in out if not a.reason]
 
-    # One copy per document: keep the newest version of each version-insensitive name.
-    by_base: dict[str, Attachment] = {}
+    # One copy per document: keep the newest version of each version-insensitive name. Files
+    # posted on the SAME day are never versions of one another: an agency posts a package as a
+    # batch, so two files of one batch that share a name key are two documents, and both stay.
+    groups: dict[str, list[Attachment]] = {}
     for a in candidates:
-        key = _base(a.name) or a.resource_id
-        keep = by_base.get(key)
-        if keep is None or a.posted > keep.posted:
-            if keep is not None:
-                keep.reason = f"older version of “{a.name}”"
-            by_base[key] = a
-        else:
-            a.reason = f"older version of “{keep.name}”"
+        groups.setdefault(_base(a.name) or a.resource_id, []).append(a)
+    kept: list[Attachment] = []
+    for group in groups.values():
+        newest_day = max(a.posted[:10] for a in group)
+        current = [a for a in group if a.posted[:10] == newest_day]
+        for a in group:
+            if a.posted[:10] != newest_day:
+                a.reason = f"older version of “{current[0].name}”"
+        kept += current
 
     # Within a tier, NEWEST first. Oldest-first (the original sort) kept the original
     # solicitation and Amend 1 while the file cap cut Amend 2-4 — i.e. the current versions.
-    ranked = sorted(by_base.values(), key=lambda a: a.posted, reverse=True)
+    ranked = sorted(kept, key=lambda a: a.posted, reverse=True)
     ranked.sort(key=lambda a: _tier(a.name))  # stable: tier order, newest-first inside each
     total = 0
     for a in ranked:

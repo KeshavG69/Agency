@@ -91,7 +91,7 @@ def read_requirements_task(self, opportunity_id: str, organization_id: str) -> d
         store.mark_failed(organization_id, opportunity_id, "Couldn't read the requirements. Try again.")
         return {"opportunity_id": opportunity_id, "status": "failed"}
     store.save_outline(organization_id, opportunity_id, outline, {
-        "read": files.read, "not_read": files.not_read,
+        "read": files.read, "not_read": files.not_read, "older": files.older,
         "from_summary": files.from_summary,
         # True when the checklist's model read a trimmed text, even if the stored text is whole.
         "truncated": files.truncated or len(files.text) > settings.REQUIREMENTS_READ_CHARS,

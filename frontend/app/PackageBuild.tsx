@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { buildBidPackage, type Opportunity } from "@/lib/data";
-import { bidAccessQuery, bidPackageQuery, queryKeys } from "@/lib/queries";
+import { bidAccessQuery, bidPackageQuery, queryKeys, requirementsQuery } from "@/lib/queries";
 import { useToastStore } from "@/lib/stores/toastStore";
 import { useAuthStore } from "@/lib/stores/authStore";
 import { useUiStore } from "@/lib/stores/uiStore";
@@ -16,15 +16,11 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
   const toast = useToastStore((s) => s.push);
   const qc = useQueryClient();
   const q = useQuery(bidPackageQuery(opp.id));
-  const fired = useRef(false); // an effect can run twice before the store clears: start once
   const build = useMutation({
     mutationFn: (fresh: boolean) => buildBidPackage(opp.id, fresh),
     onSuccess: (p) => {
       qc.setQueryData(queryKeys.bidPackage(opp.id), p);
       qc.invalidateQueries({ queryKey: queryKeys.requirements(opp.id) });
-    },
-    onSettled: () => {
-      fired.current = false; // a later click must be able to start a build again
     },
     onError: (e: unknown) => {
       const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
@@ -36,24 +32,20 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
   const building = p?.status === "building" || build.isPending;
   const built = (p?.grades ?? []).length > 0;
 
-  // The sheet's footer button asked for this bid's build. This bar only exists once the
-  // solicitation has been read, so the build starts here, as soon as it can, with no second click.
+  // The sheet's footer button asked for this bid's build. The footer itself starts it (see
+  // usePackageAutoStart below, which runs whichever tab is open). The one case handled here
+  // is a company with nowhere to save files: say so in a dialog instead of doing nothing.
   const asked = useUiStore((s) => s.buildPackageFor) === opp.id;
   const clearAsk = useUiStore((s) => s.setBuildPackageFor);
   // Every file of a bid is saved in the company's storage, so nothing can be built without it.
   const access = useQuery(bidAccessQuery(opp.id)).data;
   const noStorage = access ? !access.sharepoint_connected : false;
-  const { mutate: start } = build;
-  const ready = !!p && !!access;
   const [connectOpen, setConnectOpen] = useState(false);
   useEffect(() => {
-    if (!asked || !ready) return;
+    if (!asked || !noStorage) return;
     clearAsk(null);
-    if (noStorage) return setConnectOpen(true); // never stop silently: say what is missing
-    if (fired.current || building || built) return;
-    fired.current = true;
-    start(false);
-  }, [asked, ready, building, built, noStorage, start, clearAsk]);
+    setConnectOpen(true); // never stop silently: say what is missing
+  }, [asked, noStorage, clearAsk]);
 
   // The checklist gains its round-by-round rows, and each row its status, as the build goes:
   // keep the list on screen in step with it.
@@ -172,4 +164,56 @@ function ConnectStorage({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   );
+}
+
+/**
+ * Starts the build the footer button asked for, as soon as it can be started: once the
+ * solicitation has been read and the company has storage. It lives with the footer, which is on
+ * screen whichever tab is open, so the build no longer waits for someone to stay on the
+ * Requirements tab. Returns what the footer should say meanwhile.
+ */
+export function usePackageAutoStart(opp: Opportunity): "idle" | "reading" | "starting" {
+  const toast = useToastStore((s) => s.push);
+  const qc = useQueryClient();
+  const asked = useUiStore((s) => s.buildPackageFor) === opp.id;
+  const clearAsk = useUiStore((s) => s.setBuildPackageFor);
+  const req = useQuery({ ...requirementsQuery(opp.id), enabled: asked }).data;
+  const pkg = useQuery({ ...bidPackageQuery(opp.id), enabled: asked }).data;
+  const access = useQuery({ ...bidAccessQuery(opp.id), enabled: asked }).data;
+  const fired = useRef(false); // an effect can run twice before the store clears: start once
+  const build = useMutation({
+    mutationFn: () => buildBidPackage(opp.id, false),
+    onSuccess: (p) => {
+      qc.setQueryData(queryKeys.bidPackage(opp.id), p);
+      qc.invalidateQueries({ queryKey: queryKeys.requirements(opp.id) });
+    },
+    onError: (e: unknown) => {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast(detail ?? "Couldn't start the package — try again.");
+    },
+    onSettled: () => {
+      fired.current = false;
+    },
+  });
+  const { mutate: start } = build;
+
+  const read = req?.status === "ready" || req?.status === "approved";
+  const failedRead = req?.status === "failed";
+  const building = pkg?.status === "building";
+  const built = (pkg?.grades ?? []).length > 0;
+  const noStorage = access ? !access.sharepoint_connected : false;
+  const known = !!req && !!pkg && !!access;
+
+  useEffect(() => {
+    if (!asked || !known) return;
+    if (failedRead || building || built) return clearAsk(null); // nothing to start
+    if (noStorage || !read) return; // the Requirements tab says why; keep waiting on the read
+    clearAsk(null);
+    if (fired.current) return;
+    fired.current = true;
+    start();
+  }, [asked, known, failedRead, building, built, noStorage, read, start, clearAsk]);
+
+  if (build.isPending) return "starting";
+  return asked && !noStorage && !failedRead ? "reading" : "idle";
 }

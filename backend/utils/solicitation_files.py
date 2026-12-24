@@ -102,6 +102,8 @@ class SolicitationFiles:
     from_summary: bool = False                         # only the stored digest was available
     truncated: bool = False                            # the package was over the size cap
     files: list = field(default_factory=list)          # (name, whole text) of each file read
+    older: list[str] = field(default_factory=list)     # superseded versions set aside, with what replaced each
+    posted: dict = field(default_factory=dict)         # file name -> the day SAM.gov posted it
     focus: re.Pattern = _INSTRUCTION
 
     def fitted(self, cap: int) -> str:
@@ -148,15 +150,61 @@ def _sam_files(notice_id: str, result: SolicitationFiles) -> list[tuple[str, str
             if not inside:
                 result.not_read.append(f"{a.name} (could not be read)")
             continue
-        if not a.selected and not form:
-            if not (a.reason or "").startswith(("deleted", "older version")):
+        # The cap on how many files are read belongs to the Analyst's digest. Here the limit is
+        # the size of the text, and every file gets its share of it (see _fit), so a current
+        # file is never left out just for being ninth on the list.
+        over_cap = (a.reason or "").startswith("over the ")
+        if not a.selected and not form and not over_cap:
+            if (a.reason or "").startswith("older version"):
+                result.older.append(f"{a.name} ({a.reason})")  # set aside, and said so
+            elif not (a.reason or "").startswith("deleted"):
                 result.not_read.append(a.name)  # named for the model: a required blank form lives here
             continue  # a withdrawn file, or one an amendment replaced, is not part of the bid
-        out.append((a.name, parse_document(a.download_url, timeout=120.0, filename=a.name) or ""))
+        result.posted[a.name] = (a.posted or "")[:10]
+        text = parse_document(a.download_url, timeout=120.0, filename=a.name) or ""
+        out.append((a.name, _sheet(a.name, text)))
     return out
 
 
 _SHEET_CHARS = 20000
+
+
+def _sheet(name: str, text: str) -> str:
+    """A pricing workbook is 200,000 characters of empty cells: its start shows what it is, and
+    the writer opens the file itself to fill it."""
+    if Path(name).suffix.lower() in (".xlsx", ".xls", ".csv") and len(text) > _SHEET_CHARS:
+        return text[:_SHEET_CHARS] + "\n[the rest of this workbook is not shown; open the file to use it]"
+    return text
+
+
+_COPY_SAMPLE, _COPY_MIN, _COPY_ALIKE = 40_000, 5_000, 0.6
+
+
+def _shingles(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", text[:_COPY_SAMPLE].lower())
+    return {" ".join(words[i:i + 8]) for i in range(0, max(len(words) - 7, 0), 4)}
+
+
+def set_aside_copies(files: list[tuple[str, str]], posted: dict) -> tuple[list[tuple[str, str]], list[str]]:
+    """Catch the versions a file NAME does not give away: two long files whose text is mostly the
+    same, posted on different days, are one document, and the newer is kept. (An agency that
+    renames a file at every amendment had seven copies of one 129,000-character document read.)
+    Returns (the files to read, a line for each one set aside). Files posted the same day, files
+    with no posting day, and short files are never compared: when unsure, both are read."""
+    prints = {n: _shingles(t) for n, t in files if len(t) >= _COPY_MIN and posted.get(n)}
+    gone: dict[str, str] = {}
+    names = sorted(prints, key=lambda n: posted[n], reverse=True)  # newest first
+    for i, new in enumerate(names):
+        if new in gone:
+            continue
+        for old in names[i + 1:]:
+            if old in gone or posted[old] == posted[new] or not prints[new] or not prints[old]:
+                continue
+            both = len(prints[new] & prints[old])
+            if both / min(len(prints[new]), len(prints[old])) >= _COPY_ALIKE:
+                gone[old] = new
+    return ([f for f in files if f[0] not in gone],
+            [f"{old} (older version of “{new}”, by its text)" for old, new in gone.items()])
 
 
 def _zip_files(a) -> list[tuple[str, str]]:
@@ -175,11 +223,7 @@ def _zip_files(a) -> list[tuple[str, str]]:
             tmp.write(blob)
             tmp.flush()
             text = parse_document(tmp.name, timeout=120.0, filename=name) or ""
-        if Path(name).suffix.lower() in (".xlsx", ".xls", ".csv") and len(text) > _SHEET_CHARS:
-            # a pricing workbook is 200,000 characters of empty cells: its start shows what it
-            # is, and the writer opens the file itself to fill it
-            text = text[:_SHEET_CHARS] + "\n[the rest of this workbook is not shown; open the file to use it]"
-        out.append((f"{a.name} / {name}", text))
+        out.append((f"{a.name} / {name}", _sheet(name, text)))
     return out
 
 
@@ -201,6 +245,9 @@ def gather_files(opp: dict, focus: re.Pattern = _INSTRUCTION) -> SolicitationFil
             readable.append((name, text))
         else:
             result.not_read.append(f"{name} (could not be read)")
+
+    readable, copies = set_aside_copies(readable, result.posted)
+    result.older += copies
 
     if not readable:
         result.from_summary = True

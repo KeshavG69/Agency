@@ -70,6 +70,7 @@ import ContactReviewModal from "./ContactReviewModal";
 import SharePointFolderPicker from "./SharePointFolderPicker";
 import VoiceSettings from "./VoiceSettings";
 import PriceIQSettings from "./PriceIQSettings";
+import { usePackageAutoStart } from "./PackageBuild";
 import SideNav from "./SideNav";
 import PipelineBoard from "./PipelineBoard";
 import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
@@ -2000,6 +2001,8 @@ function Detail({
   const pkgBuilt = (pkg?.grades ?? []).length > 0;
   const pkgBuilding = pkg?.status === "building";
   const askBuild = useUiStore((s) => s.setBuildPackageFor);
+  // What the footer is doing about a build it was asked for: reading first, then starting.
+  const autoStart = usePackageAutoStart(opp);
   const showCaptureFoot = captured || !quickQuote || ownBid;
   const [assignOpen, setAssignOpen] = useState(false);
 
@@ -2163,16 +2166,21 @@ function Detail({
               ) : (
                 <button
                   className="btn primary"
-                  disabled={pkgBuilding}
+                  disabled={pkgBuilding || autoStart !== "idle"}
                   onClick={() => {
                     askBuild(opp.id);
                     setTab("requirements");
                   }}
                 >
-                  {pkgBuilding ? (
+                  {pkgBuilding || autoStart === "starting" ? (
                     <>
                       <span className="spin" />
                       Building the package…
+                    </>
+                  ) : autoStart === "reading" ? (
+                    <>
+                      <span className="spin" />
+                      Reading the solicitation…
                     </>
                   ) : (
                     "Build the whole package"
@@ -2227,7 +2235,11 @@ function Detail({
             <span className="foot-note">
               {pkgBuilt
                 ? "Every round is written and scored."
-                : "Writes every round of this bid from one plan, then scores the drafts."}
+                : autoStart === "reading"
+                  ? "The build starts by itself when the files are read. This takes a few minutes; you can leave this page open on any tab."
+                  : pkgBuilding
+                    ? "Writing every round takes 20 to 30 minutes. You can leave this page."
+                    : "Writes every round of this bid from one plan, then scores the drafts."}
             </span>
           ) : !canCapture ? (
             <span className="foot-note">Only “Bid” opportunities advance to capture.</span>
