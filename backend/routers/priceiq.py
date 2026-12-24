@@ -1,0 +1,87 @@
+"""PriceIQ: connect an organisation's own pricing account, and price a bid with it.
+
+Connecting is an admin's job (Organisation settings): they paste a key made in PriceIQ. Pricing
+a bid is its own click on a pricing line of the checklist, never part of building the package,
+because PriceIQ may charge the organisation for each proposal: the person sees what it will
+cost and confirms first.
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from auth.dependencies import get_current_user, require_admin
+from client import priceiq
+from client.crm_store import get_crm_store
+from client.requirements_store import get_requirements_store
+
+router = APIRouter(tags=["priceiq"])
+
+
+class Key(BaseModel):
+    api_key: str
+
+
+def _say(exc: priceiq.PriceIQError, code: int = 409) -> HTTPException:
+    return HTTPException(status_code=code, detail=str(exc))  # already a plain sentence
+
+
+@router.get("/api/organizations/me/priceiq")
+def connection(current_user: dict = Depends(get_current_user)) -> dict:
+    return priceiq.connection(str(current_user["organization_id"]))
+
+
+@router.put("/api/organizations/me/priceiq")
+def connect(body: Key, current_user: dict = Depends(require_admin)) -> dict:
+    try:
+        return priceiq.connect(str(current_user["organization_id"]), body.api_key,
+                               (current_user.get("email") or "").lower())
+    except priceiq.PriceIQError as exc:
+        raise _say(exc, 400)
+
+
+@router.delete("/api/organizations/me/priceiq")
+def disconnect(current_user: dict = Depends(require_admin)) -> dict:
+    return priceiq.disconnect(str(current_user["organization_id"]))
+
+
+def _scope(opportunity_id: str, user: dict) -> str:
+    org = str(user["organization_id"])
+    if get_crm_store().get_opportunity(opportunity_id, org) is None:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    return org
+
+
+@router.get("/api/opportunities/{opportunity_id}/pricing/quote")
+def quote(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    """What pricing this bid will cost in PriceIQ, shown before the person confirms."""
+    org = _scope(opportunity_id, current_user)
+    try:
+        return priceiq.quote(org)
+    except priceiq.PriceIQError as exc:
+        raise _say(exc)
+
+
+@router.post("/api/opportunities/{opportunity_id}/requirements/items/{item_id}/price")
+def price(opportunity_id: str, item_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    """Price this bid with PriceIQ. The person has seen the cost (quote) and confirmed."""
+    org = _scope(opportunity_id, current_user)
+    store = get_requirements_store()
+    row = store.get(org, opportunity_id) or {}
+    item = next((i for i in row.get("items") or [] if i.get("id") == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Requirement not found")
+    if item.get("production") != "price":
+        raise HTTPException(status_code=400, detail="Only a pricing line can be priced with PriceIQ.")
+    if not priceiq.connection(org)["connected"]:
+        raise HTTPException(status_code=409, detail=priceiq.NOT_CONNECTED)
+    if not store.source_text(org, opportunity_id).strip():
+        raise HTTPException(status_code=400, detail="Collecct hasn't read this solicitation yet. Wait for the list to load.")
+    from tasks.pricing_tasks import claim, price_item_task
+
+    if not claim(org, opportunity_id, item_id, (current_user.get("email") or "").lower()):
+        raise HTTPException(status_code=409, detail="This bid is already being priced.")
+    if (item.get("pricing") or {}).get("status") == "priced":
+        # Pricing a priced bid again is a NEW proposal in PriceIQ (the person was told so and
+        # confirmed). Without this the run would wait on the old proposal and change nothing.
+        store.edit_item(org, opportunity_id, item_id, {"pricing.proposal_id": None})
+    price_item_task.delay(opportunity_id, org, item_id)
+    return store.get(org, opportunity_id) or {}

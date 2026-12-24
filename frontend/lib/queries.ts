@@ -299,7 +299,8 @@ export function requirementsQuery(id: string) {
     refetchInterval: (q) => {
       const d = q.state.data;
       const busy = d?.status === "reading" ||
-        d?.items?.some((i) => i.gen_status === "queued" || i.gen_status === "writing");
+        d?.items?.some((i) => i.gen_status === "queued" || i.gen_status === "writing" ||
+          i.pricing?.status === "queued" || i.pricing?.status === "pricing");
       return busy ? 4000 : false;
     },
   });

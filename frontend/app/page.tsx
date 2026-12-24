@@ -69,6 +69,7 @@ import AssignModal from "./AssignModal";
 import ContactReviewModal from "./ContactReviewModal";
 import SharePointFolderPicker from "./SharePointFolderPicker";
 import VoiceSettings from "./VoiceSettings";
+import PriceIQSettings from "./PriceIQSettings";
 import SideNav from "./SideNav";
 import PipelineBoard from "./PipelineBoard";
 import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
@@ -3221,6 +3222,8 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
             </div>
 
             <VoiceSettings isAdmin={isAdmin} />
+
+            <PriceIQSettings isAdmin={isAdmin} />
 
             {org?.workflow && (
               <WorkflowSettings

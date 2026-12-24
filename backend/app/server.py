@@ -24,6 +24,7 @@ from routers import (
     opportunities,
     organizations,
     package,
+    priceiq,
     relationships,
     requirements,
     sharepoint,
@@ -152,6 +153,7 @@ app.include_router(library.router)
 app.include_router(requirements.router)
 app.include_router(capability.router)
 app.include_router(package.router)
+app.include_router(priceiq.router)
 app.include_router(mail.router)
 app.include_router(mail_triage.router)
 app.include_router(relationships.router)

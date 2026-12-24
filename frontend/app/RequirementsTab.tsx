@@ -23,6 +23,7 @@ import {
 } from "@/lib/data";
 import { bidAccessQuery, queryKeys, requirementsQuery } from "@/lib/queries";
 import PackageBuild from "@/app/PackageBuild";
+import PriceWithPriceIQ from "@/app/PriceWithPriceIQ";
 import WriterChat from "@/app/WriterChat";
 import { useToastStore } from "@/lib/stores/toastStore";
 
@@ -225,6 +226,8 @@ function Item({
           </ul>
         )}
         {item.gen_error && <p className="req-detail">{item.gen_error}</p>}
+
+        {!editing && production === "price" && <PriceWithPriceIQ oppId={oppId} item={item} onRow={onRow} />}
 
         {!editing && (owner || production === "write") && (
           <div className="req-row-actions">
