@@ -136,7 +136,7 @@ export function useBuildAlsoPrices(oppId: string, on = true): string {
   if (!on || !connected || priced || !quote?.can_price) return "";
   return quote.free
     ? " PriceIQ is connected, so this also prices the bid. This one is free."
-    : ` PriceIQ is connected, so this also prices the bid: PriceIQ charges your organisation's saved card${quote.price_usd != null ? ` $${quote.price_usd}` : ""}.`;
+    : ` PriceIQ is connected, so this also prices the bid: PriceIQ charges your organisation's saved card${quote.price_usd != null ? ` $${quote.price_usd}` : ""}${quote.advanced_usd ? ", which includes its advanced analysis and Excel workbook" : ""}.`;
 }
 
 /** Shown when a build is asked for and the company has nowhere to save its files yet. */

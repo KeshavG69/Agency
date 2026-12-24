@@ -87,7 +87,13 @@ def price(opportunity_id: str, item_id: str, current_user: dict = Depends(get_cu
 
     if not claim(org, opportunity_id, item_id, (current_user.get("email") or "").lower()):
         raise HTTPException(status_code=409, detail="This bid is already being priced.")
-    if (item.get("pricing") or {}).get("status") == "priced":
+    done = item.get("pricing") or {}
+    if done.get("status") == "priced" and done.get("file_note") and done.get("proposal_id"):
+        # Priced, but the workbook never arrived (the advanced analysis couldn't be paid, or
+        # there was nowhere to save it). Trying again finishes THAT proposal: the id is kept, so
+        # nothing is uploaded and the basic price is not charged a second time.
+        pass
+    elif done.get("status") == "priced":
         # Pricing a priced bid again is a NEW proposal in PriceIQ (the person was told so and
         # confirmed). Without this the run would wait on the old proposal and change nothing.
         store.edit_item(org, opportunity_id, item_id, {"pricing.proposal_id": None})
