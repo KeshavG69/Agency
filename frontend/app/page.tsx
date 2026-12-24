@@ -70,7 +70,7 @@ import ContactReviewModal from "./ContactReviewModal";
 import SharePointFolderPicker from "./SharePointFolderPicker";
 import VoiceSettings from "./VoiceSettings";
 import PriceIQSettings from "./PriceIQSettings";
-import { usePackageAutoStart } from "./PackageBuild";
+import { useBuildAlsoPrices, usePackageAutoStart } from "./PackageBuild";
 import SideNav from "./SideNav";
 import PipelineBoard from "./PipelineBoard";
 import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
@@ -2003,6 +2003,8 @@ function Detail({
   const askBuild = useUiStore((s) => s.setBuildPackageFor);
   // What the footer is doing about a build it was asked for: reading first, then starting.
   const autoStart = usePackageAutoStart(opp);
+  // The footer button starts a build too, so it carries the same pricing-and-cost notice.
+  const alsoPrices = useBuildAlsoPrices(opp.id, !!opp.id);
   const showCaptureFoot = captured || !quickQuote || ownBid;
   const [assignOpen, setAssignOpen] = useState(false);
 
@@ -2239,7 +2241,7 @@ function Detail({
                   ? "The build starts by itself when the files are read. This takes a few minutes; you can leave this page open on any tab."
                   : pkgBuilding
                     ? "Writing every round takes 20 to 30 minutes. You can leave this page."
-                    : "Writes every round of this bid from one plan, then scores the drafts."}
+                    : `Writes every round of this bid from one plan, then scores the drafts.${alsoPrices}`}
             </span>
           ) : !canCapture ? (
             <span className="foot-note">Only “Bid” opportunities advance to capture.</span>

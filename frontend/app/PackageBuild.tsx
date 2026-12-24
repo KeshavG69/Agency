@@ -7,6 +7,7 @@ import { bidAccessQuery, bidPackageQuery, queryKeys, requirementsQuery } from "@
 import { useToastStore } from "@/lib/stores/toastStore";
 import { useAuthStore } from "@/lib/stores/authStore";
 import { useUiStore } from "@/lib/stores/uiStore";
+import { fetchPriceQuote, priceiqQuery } from "@/lib/priceiq";
 
 /**
  * The one place a person starts, updates or rebuilds the whole-bid package. It sits on the
@@ -58,6 +59,8 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
     return () => clearInterval(t);
   }, [status, stageNow, qc, opp.id]);
 
+  const alsoPrices = useBuildAlsoPrices(opp.id, !building);
+
   if (!p) return null;
   const missing = p.not_written ?? [];
   const failed = p.status === "failed";
@@ -76,7 +79,8 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
               ? `The package is built, but ${missing.length} ${missing.length === 1 ? "document was" : "documents were"} not written: ${missing.join(", ")}.`
             : built
               ? `Whole package built${mins ? ` in ${mins} minutes` : ""}. Its scores are on the Scorecard tab.`
-              : "Write every round of this bid from one plan, so each document tells the same story, then score the drafts."}
+              : `Write every round of this bid from one plan, so each document tells the same story, then score the drafts.`}
+        {!building && !noStorage && alsoPrices}
       </span>
       {!building && (
         <div className="req-row-actions">
@@ -110,6 +114,29 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
       {connectOpen && <ConnectStorage onClose={() => setConnectOpen(false)} />}
     </div>
   );
+}
+
+/**
+ * With PriceIQ connected, a build prices the bid too, with no click and no separate
+ * confirmation. So every place that can start a build says so first, with the cost. Returns
+ * that sentence, or "" when this build would not price: PriceIQ not connected or unable to
+ * price, or the bid already has a pricing (a build never prices a bid twice).
+ */
+export function useBuildAlsoPrices(oppId: string, on = true): string {
+  const connected = !!useQuery(priceiqQuery()).data?.connected;
+  const items = useQuery(requirementsQuery(oppId)).data?.items ?? [];
+  const priced = items.some((i) => i.production === "price" && i.pricing?.status);
+  const quote = useQuery({
+    queryKey: ["priceiq-quote", oppId] as const,
+    queryFn: () => fetchPriceQuote(oppId),
+    enabled: on && connected && !priced,
+    staleTime: 60_000,
+    retry: false,
+  }).data;
+  if (!on || !connected || priced || !quote?.can_price) return "";
+  return quote.free
+    ? " PriceIQ is connected, so this also prices the bid. This one is free."
+    : ` PriceIQ is connected, so this also prices the bid: PriceIQ charges your organisation's saved card${quote.price_usd != null ? ` $${quote.price_usd}` : ""}.`;
 }
 
 /** Shown when a build is asked for and the company has nowhere to save its files yet. */

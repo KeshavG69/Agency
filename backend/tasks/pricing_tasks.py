@@ -55,6 +55,42 @@ def claim(organization_id: str, opportunity_id: str, item_id: str, by_email: str
     return r.modified_count == 1
 
 
+def line_to_price(items: list[dict]) -> dict | None:
+    """The one checklist line a package build prices by itself, or None.
+
+    One bid is one PriceIQ proposal, so one line: the price line of the round due now, else the
+    first one. None when ANY price line already has a pricing on it (running, done or failed):
+    a rebuild must never start a second proposal, which is a second charge. Pricing again is a
+    person's click."""
+    lines = [i for i in items if i.get("production") == "price" and not i.get("replaced_by_package")]
+    if not lines or any((i.get("pricing") or {}).get("status") for i in lines):
+        return None
+    return next((i for i in lines if i.get("due_now")), lines[0])
+
+
+def price_with_build(organization_id: str, opportunity_id: str, by_email: str | None) -> str | None:
+    """Start PriceIQ pricing as part of a package build, with nobody clicking. Returns the id of
+    the line being priced, or None when there is nothing to do: PriceIQ not connected, no card
+    or no credit there, no price line, or the bid was priced before. Never raises: pricing is an
+    extra, and a problem here must not stop the documents being written."""
+    try:
+        from client import priceiq
+
+        if not priceiq.connection(organization_id).get("connected"):
+            return None
+        row = get_requirements_store().get(organization_id, opportunity_id) or {}
+        line = line_to_price(row.get("items") or [])
+        if line is None or not priceiq.quote(organization_id).get("can_price"):
+            return None
+        if not claim(organization_id, opportunity_id, line["id"], (by_email or "").lower()):
+            return None
+        price_item_task.delay(opportunity_id, organization_id, line["id"])
+        return line["id"]
+    except Exception:  # noqa: BLE001
+        logger.exception("Package %s: couldn't start PriceIQ pricing with the build", opportunity_id)
+        return None
+
+
 def solicitation_file(title: str, number: str | None, text: str) -> bytes:
     """The solicitation as Collecct read it, as one Word file."""
     from docx import Document

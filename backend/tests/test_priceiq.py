@@ -57,3 +57,27 @@ def test_with_no_choice_everything_read_is_sent():
     for wanted in (None, [], ["no such file.pdf"]):
         sent, names = pricing_text(text, wanted)
         assert sent == text and names == ["RFP.pdf", "SOW.pdf"]
+
+
+def test_a_build_prices_one_line_and_never_prices_a_bid_twice():
+    from tasks.pricing_tasks import line_to_price
+
+    later = {"id": "a", "production": "price", "due_now": False}
+    now = {"id": "b", "production": "price", "due_now": True}
+    doc = {"id": "c", "production": "write", "due_now": True}
+    assert line_to_price([doc, later, now])["id"] == "b"      # the round due now
+    assert line_to_price([doc, later])["id"] == "a"           # else the first price line
+    assert line_to_price([doc]) is None                        # nothing to price
+    for status in ("queued", "pricing", "priced", "failed"):   # a rebuild is never a second charge
+        assert line_to_price([later, {**now, "pricing": {"status": status}}]) is None
+    assert line_to_price([{**now, "replaced_by_package": True}]) is None
+
+
+def test_no_priceiq_connection_means_the_build_just_writes(monkeypatch):
+    from client import priceiq
+    from tasks import pricing_tasks
+
+    monkeypatch.setattr(priceiq, "connection", lambda org: {"connected": False})
+    assert pricing_tasks.price_with_build("org", "opp", "a@b.c") is None
+    monkeypatch.setattr(priceiq, "connection", lambda org: (_ for _ in ()).throw(RuntimeError("down")))
+    assert pricing_tasks.price_with_build("org", "opp", "a@b.c") is None
