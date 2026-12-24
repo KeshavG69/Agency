@@ -133,7 +133,9 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
                            "source_ref": item.get("source_ref"), "phase": phase.get("name"),
                            "phase_order": phase.get("order"), "due_now": bool(phase.get("due_now")),
                            "output": item.get("output"), "needs_restricted": bool(item.get("needs_restricted"))})
-        row = req.sync_package(organization_id, opportunity_id, wanted) or {}
+        from agent.bid_package import company_lines
+
+        row = req.sync_package(organization_id, opportunity_id, wanted, company_lines(bid)) or {}
         # sync_package lists the package's documents first, in the order asked for. By position,
         # not by title: a line that was already on the checklist keeps its own title, so a lookup
         # by the plan's title silently left that document out of the build.

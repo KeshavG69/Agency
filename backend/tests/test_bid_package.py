@@ -192,3 +192,14 @@ def test_long_files_share_what_the_short_ones_leave():
     assert _shares([10, 20, 30], 100) == 100              # everything fits
     text = ("filler " * 3000) + "Section L instructions to offerors " + ("filler " * 3000)
     assert len(_focus(text, 9000)) <= 9000                 # the gap marks are counted
+
+
+def test_what_the_company_prices_or_attaches_gets_a_checklist_line_in_every_round():
+    # PeopleSoft O&M (2026-12-24): price was due only in Phase II, the checklist had no price
+    # line, and "Price with PriceIQ" had nowhere to appear.
+    from agent.bid_package import company_lines
+
+    lines = company_lines(_bid())
+    assert [(x["title"], x["production"], x["phase"]) for x in lines] == [
+        ("ROM", "price", "Phase I"), ("Facility Clearance Letter", "provide", "Phase I")]
+    assert all(x["due_now"] for x in lines)

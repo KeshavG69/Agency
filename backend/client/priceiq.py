@@ -49,6 +49,11 @@ def connection(organization_id: str) -> dict:
          .get("integrations") or {}).get("priceiq") or {}
     if not c.get("key"):
         return {"connected": False, "available": bool(settings.PRICEIQ_API_URL)}
+    if unseal(c["key"]) is None:
+        # Saved under another server's secret (or the secret changed): it can't be opened here,
+        # so it is not a connection. Say so, instead of "connected" followed by a refusal.
+        return {"connected": False, "available": bool(settings.PRICEIQ_API_URL), "reconnect": True,
+                "organization_name": c.get("organization_name")}
     return {"connected": True, "available": bool(settings.PRICEIQ_API_URL),
             "organization_name": c.get("organization_name"), "email": c.get("email"),
             "hint": c.get("hint"), "connected_by": c.get("connected_by"), "connected_at": c.get("connected_at")}

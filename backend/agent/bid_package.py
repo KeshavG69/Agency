@@ -50,6 +50,23 @@ def _to_pdf(path: Path) -> Path | None:
         return None
 
 
+def company_lines(bid: dict) -> list[dict]:
+    """What the company prices or attaches itself, in every round, as checklist lines. They are not
+    written by Collecct, but they belong on the list: a price line is where "Price with PriceIQ"
+    lives, and a round whose price is due later had no line at all, so the button never showed."""
+    out = []
+    for phase in bid.get("phases") or []:
+        for item in phase.get("items") or []:
+            if item.get("production") in ("price", "provide") and item.get("title"):
+                out.append({"title": item["title"], "kind": item.get("kind", "other"),
+                            "production": item["production"], "detail": item.get("detail") or "",
+                            "page_limit": item.get("page_limit"), "format": item.get("format"),
+                            "source_ref": item.get("source_ref"), "phase": phase.get("name"),
+                            "phase_order": phase.get("order"), "due_now": bool(phase.get("due_now")),
+                            "output": item.get("output"), "needs_restricted": bool(item.get("needs_restricted"))})
+    return out
+
+
 def _jobs(bid: dict) -> tuple[list[dict], list[str]]:
     """(what we write, what only the company can supply), from the rounds as read."""
     jobs, theirs = [], []

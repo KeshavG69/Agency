@@ -90,6 +90,13 @@ class BidPhases(BaseModel):
                                    "considered (registrations, assessments, set-aside, certifications)")
     cover_requirements: list[str] = Field(default_factory=list, description="What a cover page or cover sheet must carry")
     ai_rules: str = Field("", description="Any rule on AI-generated content and required disclosure, summarised")
+    pricing_files: list[str] = Field(default_factory=list, description=(
+        "The names of the files a pricing analyst needs to work out the staffing and the price, copied "
+        "EXACTLY from the '===== FILE: name =====' headings: the statement of work or PWS that defines "
+        "the work, labor category descriptions, the pricing template or CLIN schedule, staffing or "
+        "level-of-effort tables, wage determinations. Newest version only. Leave out Q&A, forms, "
+        "clearance and reading-room instructions, slides. Empty if no file bears on staffing or price."))
+    pricing_why: str = Field("", description="One plain sentence: why those files are the ones to price from")
 
 
 def _instructions() -> str:
@@ -131,6 +138,8 @@ evaluator ticks each one, and a long list of a hundred lines is expected. If the
 has no such list, use the requirements each evaluated section must answer.
 
 eligibility, cover_requirements, ai_rules - as the files state them.
+pricing_files, pricing_why - which of the files define the work to be priced (see the schema). A
+person will never pick these: the pricing tool is sent exactly the files you name.
 
 EVIDENCE - checked by code: every phase, item and factor needs `quote`, 5-30 words copied EXACTLY
 from one place in the files. If something is not stated, leave it null or empty. Never guess and
