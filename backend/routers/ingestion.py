@@ -44,8 +44,12 @@ async def ingest_excel_file(
     crm = get_crm_store()
     created = updated = 0
     results = []
-    for opp in opportunities:
-        action, crm_id = crm.upsert_opportunity(opp, organization_id)
+    # Off the event loop, and in batches: this was two database round trips per row.
+    written = await asyncio.to_thread(crm.upsert_opportunities, opportunities, organization_id)
+    for opp, done in zip(opportunities, written):
+        if done is None:
+            continue
+        action, crm_id = done
         created += action == "created"
         updated += action == "updated"
         results.append({"id": crm_id, "action": action, "title": opp.title})

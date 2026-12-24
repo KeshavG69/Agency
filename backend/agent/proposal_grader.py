@@ -322,9 +322,15 @@ def library_texts(organization_id: str, email: str | None = None) -> list[tuple[
     from client.library_store import get_library_store
 
     store, out = get_library_store(), []
-    for row in store.analysed(organization_id, email):
+    rows = store.analysed(organization_id, email)
+    try:  # every file in a few queries, not one query per file
+        texts = store.source_texts(organization_id, [r.get("item_id") for r in rows])
+    except Exception:  # noqa: BLE001 — fall back to one at a time below
+        texts = None
+    for row in rows:
         try:
-            text = _norm(store.source_text(organization_id, row.get("item_id")) or "")
+            raw = texts.get(row.get("item_id")) if texts is not None else store.source_text(organization_id, row.get("item_id"))
+            text = _norm(raw or "")
         except Exception:  # noqa: BLE001 — one unreadable file must not stop a review
             text = ""
         if text:

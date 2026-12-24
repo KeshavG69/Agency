@@ -32,6 +32,9 @@ class FakeStore:
     def source_text(self, org, item_id):
         return self.texts[item_id]
 
+    def source_texts(self, org, ids):
+        return {i: self.source_text(org, i) for i in ids}
+
 
 @pytest.fixture
 def library(monkeypatch):

@@ -102,15 +102,20 @@ def queue_package(opportunity_id: str, organization_id: str, employee_email: str
     """Queue every document Collecct can write. Returns how many."""
     store = get_requirements_store()
     row = store.get(organization_id, opportunity_id) or {}
-    queued = 0
+    ids = []
     for item in writable(row):
         if only_unwritten and item.get("gen_status") == WRITTEN:
             continue
         if not item.get("due_now", True):
             continue  # a later round's draft is written with the whole package, from its plan
-        queue_item(opportunity_id, organization_id, item["id"], employee_email)
-        queued += 1
-    return queued
+        ids.append(item["id"])
+    # Marked queued in one update, then started: one by one it was two database round trips
+    # per document while the person waited on the click.
+    store.edit_items(organization_id, opportunity_id, ids,
+                     {"gen_status": QUEUED, "gen_error": None, "gen_at": _now()})
+    for item_id in ids:
+        write_item_task.delay(opportunity_id, organization_id, item_id, employee_email)
+    return len(ids)
 
 
 def queue_item(opportunity_id: str, organization_id: str, item_id: str,

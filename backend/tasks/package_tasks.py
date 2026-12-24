@@ -152,9 +152,8 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
         kept = len(mine) - len(todo)
         stage(f"Writing {len(todo)} documents from the plan" + (f" ({kept} unchanged, kept)" if kept else ""))
         t = time.time()
-        for item_id in todo:
-            req.edit_item(organization_id, opportunity_id, item_id,
-                          {"gen_status": QUEUED, "gen_error": None, "gen_at": _now()})
+        req.edit_items(organization_id, opportunity_id, todo,
+                       {"gen_status": QUEUED, "gen_error": None, "gen_at": _now()})
 
         held: list[str] = []  # refused only because the other writers were holding the credit
 
