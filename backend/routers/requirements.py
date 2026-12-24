@@ -455,8 +455,8 @@ def _outstanding(row: dict) -> list[str]:
     """What still stands between this package and being sendable, in plain words."""
     out = []
     for i in row.get("items") or []:
-        if not i.get("due_now", True):
-            continue  # a later round's draft doesn't hold up what is due now
+        if not i.get("due_now", True) or i.get("replaced_by_package"):
+            continue  # a later round's draft, or a line the package wrote as sections, holds nothing up
         kind = i.get("production", "write")
         title = i.get("title")
         if kind == "sign" and not i.get("files"):

@@ -45,6 +45,11 @@ interface UiStore {
   prepCallFor: string | null;
   setPrepCallFor: (id: string | null) => void;
 
+  // A bid whose whole-package build should start as soon as its Requirements tab can start it.
+  // The sheet's footer button sets it and opens that tab; the tab's build bar consumes it.
+  buildPackageFor: string | null;
+  setBuildPackageFor: (id: string | null) => void;
+
   // The contract open in the Contracts view (null = the list). Here, not local state, so a
   // won bid's page can send you straight to its contract.
   openContractId: string | null;
@@ -80,6 +85,7 @@ const INITIAL = {
   tab: "info" as TabKey,
   detailWidth: null,
   prepCallFor: null,
+  buildPackageFor: null,
   openContractId: null,
   spPickerOpen: false,
   addOppOpen: false,
@@ -97,6 +103,7 @@ export const useUiStore = create<UiStore>((set) => ({
   setDetailWidth: (detailWidth) => set({ detailWidth }),
 
   setPrepCallFor: (prepCallFor) => set({ prepCallFor }),
+  setBuildPackageFor: (buildPackageFor) => set({ buildPackageFor }),
   setOpenContractId: (openContractId) => set({ openContractId }),
 
   setSpPickerOpen: (spPickerOpen) => set({ spPickerOpen }),

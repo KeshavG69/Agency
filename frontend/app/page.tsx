@@ -55,6 +55,7 @@ import {
   type OutreachDraft,
   type BidDecision,
   type DocItem,
+  addedByPerson,
 } from "@/lib/data";
 import ContactsGraph from "./ContactsGraph";
 import RequirementsTab from "./RequirementsTab";
@@ -1987,14 +1988,20 @@ function Detail({
   // A Quick quote (GSA RFQ) company answers an RFQ that is already out, so it has no capture
   // stage. One captured before the company switched flows keeps its footer (its mail button).
   const quickQuote = useQuery(organizationQuery()).data?.org?.workflow?.task_flow === "gsa_quote";
-  const showCaptureFoot = captured || !quickQuote;
+  // A bid someone added themselves is already their go-ahead, so it skips the capture approval
+  // and its footer goes straight to the package. So does any bid once its capture is done.
+  const ownBid = addedByPerson(opp);
+  const pkg = useQuery(bidPackageQuery(opp.id)).data;
+  const pkgBuilt = (pkg?.grades ?? []).length > 0;
+  const pkgBuilding = pkg?.status === "building";
+  const askBuild = useUiStore((s) => s.setBuildPackageFor);
+  const showCaptureFoot = captured || !quickQuote || ownBid;
   const [assignOpen, setAssignOpen] = useState(false);
 
   // Read live, not from `opp`: this pane holds its own copy of the opportunity, which a tick in
   // the checklist doesn't refresh.
-  const reqItems = useQuery(requirementsQuery(opp.id)).data?.items ?? [];
+  const reqItems = (useQuery(requirementsQuery(opp.id)).data?.items ?? []).filter((i) => !i.replaced_by_package);
   const capGaps = useQuery(capabilityQuery(opp.id)).data?.stats?.gaps;
-  const pkg = useQuery(bidPackageQuery(opp.id)).data;
   // What stands between the drafts and sending: the number worth seeing without opening the tab.
   const toFix = (pkg?.grades ?? []).reduce((n, g) => n + g.summary.could_disqualify, 0);
 
@@ -2140,28 +2147,56 @@ function Detail({
         <>
       {showCaptureFoot && (
         <div className="detail-foot">
-          {captured ? (
-            // After capture completes, the same button becomes the mail action.
-            <button
-              className="btn primary"
-              onClick={() => {
-                setTab("contacts");
-                onRunOutreach();
-              }}
-              disabled={outreachBusy || (opp.recommended_contacts ?? []).every((c) => !c.email)}
-              title="Draft an outreach email for each relevant contact"
-            >
-              {outreachBusy ? (
-                <>
-                  <span className="spin" />
-                  Drafting mail…
-                </>
-              ) : opp.outreach_drafted_at ? (
-                "Re-run mail"
+          {captured || ownBid ? (
+            <>
+              {/* The next step is the package: one click opens the Requirements tab and starts
+                  the build there (after the solicitation is read, if it hasn't been yet). */}
+              {pkgBuilt ? (
+                <button className="btn primary" onClick={() => setTab("scorecard")}>
+                  View the scorecard
+                </button>
               ) : (
-                "Run mail"
+                <button
+                  className="btn primary"
+                  disabled={pkgBuilding}
+                  onClick={() => {
+                    askBuild(opp.id);
+                    setTab("requirements");
+                  }}
+                >
+                  {pkgBuilding ? (
+                    <>
+                      <span className="spin" />
+                      Building the package…
+                    </>
+                  ) : (
+                    "Build the whole package"
+                  )}
+                </button>
               )}
-            </button>
+              {captured && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setTab("contacts");
+                    onRunOutreach();
+                  }}
+                  disabled={outreachBusy || (opp.recommended_contacts ?? []).every((c) => !c.email)}
+                  title="Draft an outreach email for each relevant contact"
+                >
+                  {outreachBusy ? (
+                    <>
+                      <span className="spin" />
+                      Drafting mail…
+                    </>
+                  ) : opp.outreach_drafted_at ? (
+                    "Re-run mail"
+                  ) : (
+                    "Run mail"
+                  )}
+                </button>
+              )}
+            </>
           ) : (
             <button
               className="btn primary"
@@ -2182,6 +2217,12 @@ function Detail({
             <span className="foot-note">
               <b>{(opp.documents ?? []).filter((d) => d.agent_id !== "manual_upload").length} documents</b>{" "}
               generated · {fmtDate(opp.captured_at)}
+            </span>
+          ) : ownBid ? (
+            <span className="foot-note">
+              {pkgBuilt
+                ? "Every round is written and scored."
+                : "Writes every round of this bid from one plan, then scores the drafts."}
             </span>
           ) : !canCapture ? (
             <span className="foot-note">Only “Bid” opportunities advance to capture.</span>

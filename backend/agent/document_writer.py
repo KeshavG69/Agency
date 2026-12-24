@@ -572,6 +572,14 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
         summary = {"raw": text[:3000]}
     out = workdir / output
     if not out.exists():  # the only trace of WHY: a refusal, a question back, or a turn that just ended
-        logger.warning("Writer saved no file for %s. Its reply: %s", item.get("title"), text[:1200] or "(empty)")
+        last = next((m for m in reversed(result.messages or []) if getattr(m, "role", "") == "assistant"), None)
+        used = getattr(result, "metrics", None)
+        logger.warning(
+            "Writer saved no file for %s. Its reply: %s | stop: %s | output tokens: %s | thinking tokens: %s | "
+            "tool calls in last turn: %s",
+            item.get("title"), text[:1200] or "(empty)",
+            getattr(last, "stop_reason", None) or (getattr(last, "provider_data", None) or {}),
+            getattr(used, "output_tokens", None), getattr(used, "reasoning_tokens", None),
+            len(getattr(last, "tool_calls", None) or []) if last else None)
     return {"docx": out.read_bytes() if out.exists() else None, "summary": summary, "workdir": str(workdir),
             "output": output}

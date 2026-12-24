@@ -65,6 +65,8 @@ def import_from_sam_link(body: SamLink, current_user: dict = Depends(get_current
     organization_id = str(current_user["organization_id"])
     crm = get_crm_store()
     action, opportunity_id = crm.upsert_opportunity(opp, organization_id)
+    # Also when the daily scan found it first: pasting the link is the person choosing it.
+    crm.mark_added_by(opportunity_id, organization_id, current_user.get("email") or "")
     crm.set_ingesting(opportunity_id, organization_id, True)
     from tasks.sam_document_tasks import import_from_link
 
@@ -128,6 +130,7 @@ async def create_manual_opportunity(
         raise HTTPException(status_code=409, detail=(
             f"You already have {name} with solicitation number {opp.solicitation_number}. Open it "
             "and use Add amendment for new files, or enter a different number."))
+    crm.mark_added_by(opportunity_id, organization_id, current_user.get("email") or "")
     # Mark it "ingesting" so the UI shows it in the Ingesting section until the
     # background pipeline (parse -> digest -> Analyst verdict) completes. Cleared by
     # apply_verdict on success, or by the tasks below on terminal failure.

@@ -4,14 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addAmendment,
+  addedByPerson,
   addRequirementItem,
-  approveRequirements,
   attachRequirementFile,
   createPackageDraft,
   downloadPackage,
   editRequirementItem,
   fetchOutstanding,
-  generatePackage,
   getDocUrl,
   readRequirements,
   removeRequirementItem,
@@ -23,13 +22,14 @@ import {
   type SubmissionEmail,
 } from "@/lib/data";
 import { bidAccessQuery, queryKeys, requirementsQuery } from "@/lib/queries";
+import PackageBuild from "@/app/PackageBuild";
 import WriterChat from "@/app/WriterChat";
 import { useToastStore } from "@/lib/stores/toastStore";
 
 /**
  * Everything this solicitation says must be submitted, read from its original files.
  *
- * It is a DRAFT until a person approves it: every line shows the words it came from, anything
+ * It is a DRAFT until the package is built from it: every line shows the words it came from, anything
  * that couldn't be confirmed in the files is flagged, and all of it can be edited. Once work
  * starts it doubles as the to-do list: tick a line off, attach the finished file.
  */
@@ -401,19 +401,6 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.requirements(opp.id) }),
     onError: () => toast("Couldn't start reading — try again."),
   });
-  const approve = useMutation({
-    mutationFn: () => approveRequirements(opp.id),
-    onSuccess: (row) => {
-      setRow(row);
-      toast("List approved — writing your files now.", "success");
-    },
-    onError: () => toast("Couldn't approve the list — try again."),
-  });
-  const generate = useMutation({
-    mutationFn: () => generatePackage(opp.id),
-    onSuccess: setRow,
-    onError: () => toast("Couldn't start writing — try again."),
-  });
   const download = useMutation({
     mutationFn: () => downloadPackage(opp.id, opp.solicitation_number || opp.title),
     onError: () => toast("Couldn't download the files — try again."),
@@ -438,7 +425,9 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
   // A Bid gets read the first time anyone opens this tab. Only a Bid: reading also builds the
   // capability matrix, which makes the bid's storage folder.
   const { mutate: startRead } = read;
-  const unread = q.data?.status === "none" && opp.bid_decision === "Bid";
+  // A bid someone added themselves is read whatever the Analyst called it: adding it was the call.
+  const pursue = opp.bid_decision === "Bid" || addedByPerson(opp);
+  const unread = q.data?.status === "none" && pursue;
   useEffect(() => {
     if (unread) startRead(true);
   }, [unread, startRead]);
@@ -459,7 +448,7 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
     );
   }
 
-  if (r.status === "none" && opp.bid_decision !== "Bid") {
+  if (r.status === "none" && !pursue) {
     return (
       <div className="req-empty">
         <div className="sec-title first">Required documents</div>
@@ -479,7 +468,9 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
     );
   }
 
-  const all = r.items ?? [];
+  // A line the package wrote as separate sections is set aside: listed apart, never counted.
+  const replaced = (r.items ?? []).filter((i) => i.replaced_by_package);
+  const all = (r.items ?? []).filter((i) => !i.replaced_by_package);
   // Progress and "ready to send" count only what is due with this offer; later rounds are drafts.
   const items = all.filter((i) => i.due_now !== false);
   // Once the whole package is built each item knows its round: show them round by round.
@@ -495,6 +486,14 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
   const written = toWrite.filter((i) => i.gen_status === "written").length;
   const writing = toWrite.some((i) => i.gen_status === "queued" || i.gen_status === "writing");
   const hasFiles = items.some((i) => i.files.length > 0);
+  // The whole package, later rounds included, when there are any.
+  // Everything Collecct produces, in every round: the documents it writes in full, and the
+  // government forms it drafts for the company to complete and sign.
+  const allWrite = all.filter((i) => (i.production ?? "write") === "write" || (i.production === "sign" && !!i.gen_status));
+  const allWritten = allWrite.filter((i) => i.gen_status === "written").length;
+  const dueNow = allWrite.filter((i) => i.due_now !== false).length;
+  // Work has started once the list was agreed (starting the package build agrees it) or a file exists.
+  const started = r.status === "approved" || written > 0 || writing || hasFiles;
   const access = accessQ.data;
   const s = r.submission ?? {};
   const f = r.format_rules ?? {};
@@ -509,21 +508,33 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
     <>
       <div className="req-head">
         <div className="req-progress">
+          {/* The big number is writing progress. A person's sign-off (the tick on each line) sits
+              beside it, smaller: read alone, "0 checked off" looked like nothing had been done. */}
           <div className="req-count">
-            {done} of {items.length} ready
+            {allWrite.length ? `${allWritten} of ${allWrite.length} documents written` : `${done} of ${items.length} reviewed`}
+            {allWrite.length > 0 && (
+              <span className="req-muted" title="Tick a line once you have reviewed it and it is ready to send">
+                {dueNow < allWrite.length ? ` · ${dueNow} due now` : ""} · {done} of {items.length} reviewed
+              </span>
+            )}
           </div>
-          <div className="req-bar" role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={items.length}>
-            <i style={{ width: items.length ? `${(done / items.length) * 100}%` : 0 }} />
+          <div
+            className="req-bar"
+            role="progressbar"
+            aria-valuenow={allWrite.length ? allWritten : done}
+            aria-valuemin={0}
+            aria-valuemax={allWrite.length || items.length}
+          >
+            <i
+              style={{
+                width: allWrite.length
+                  ? `${(allWritten / allWrite.length) * 100}%`
+                  : items.length ? `${(done / items.length) * 100}%` : 0,
+              }}
+            />
           </div>
         </div>
         <div className="req-head-actions">
-          {r.status === "approved" ? (
-            <span className="req-approved">Approved{r.approved_by ? ` by ${r.approved_by}` : ""}</span>
-          ) : (
-            <button className="btn primary" disabled={approve.isPending} onClick={() => approve.mutate()}>
-              Approve this list
-            </button>
-          )}
           <button className="sel-link" disabled={amend.isPending} onClick={() => amendRef.current?.click()} title="Add an amendment. The requirements are read again with it, and your ticks, notes and files are kept.">
             {amend.isPending ? "Adding…" : "Add amendment"}
           </button>
@@ -544,6 +555,8 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
         </div>
       </div>
 
+      <PackageBuild opp={opp} />
+
       {r.summary && <p className="req-summary">{r.summary}</p>}
       {r.solicitation_type === "rfi" && (
         <p className="req-muted">This is an RFI, so Collecct started writing straight away. Nothing goes out until you send it.</p>
@@ -552,18 +565,12 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
         <p className="req-warn">Connect SharePoint or Google Drive on the Library page first. Every file for this bid is saved there.</p>
       )}
 
-      {r.status === "approved" && (
+      {started && (
         <div className="req-package">
           <span>
-            {writing ? "Writing your files… " : ""}
-            {written} of {toWrite.length} documents written
+            {writing ? "Writing your files…" : "Your files"}
           </span>
           <div className="req-row-actions">
-            {!writing && written < toWrite.length && (
-              <button className="mini-btn" disabled={generate.isPending} onClick={() => generate.mutate()}>
-                Write the rest
-              </button>
-            )}
             {access?.folder_url && (
               <a className="mini-btn" href={access.folder_url} target="_blank" rel="noreferrer">
                 Open folder ↗
@@ -635,6 +642,18 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
           </ul>
         </div>
       ))}
+      {replaced.length > 0 && (
+        <details className="req-muted">
+          <summary>
+            {replaced.length} {replaced.length === 1 ? "line" : "lines"} replaced by the package&apos;s sections
+          </summary>
+          <ul className="req-list">
+            {replaced.map((i) => (
+              <li key={i.id} className="req-muted">{i.title}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       <form
         className="req-add"
         onSubmit={(ev2) => {
@@ -652,7 +671,7 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
         <button className="mini-btn" disabled={add.isPending || !newTitle.trim()}>Add</button>
       </form>
 
-      {r.status === "approved" && <EmailPanel key={String(r.email?.subject)} opp={opp} row={r} onRow={setRow} canDownload={access?.can_download ?? false} />}
+      {started && <EmailPanel key={String(r.email?.subject)} opp={opp} row={r} onRow={setRow} canDownload={access?.can_download ?? false} />}
 
       <div className="sec-title">How to submit</div>
       <div className="req-facts">

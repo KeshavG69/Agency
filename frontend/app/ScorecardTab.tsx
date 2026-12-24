@@ -1,10 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { buildBidPackage, type BidPackage, type Opportunity, type PhaseGrade } from "@/lib/data";
-import { bidPackageQuery, queryKeys } from "@/lib/queries";
-import { useToastStore } from "@/lib/stores/toastStore";
+import { useQuery } from "@tanstack/react-query";
+import { type BidPackage, type Opportunity, type PhaseGrade } from "@/lib/data";
+import { bidPackageQuery } from "@/lib/queries";
 
 /**
  * How the bid's drafts rate against the solicitation's own rules and scoring, and what only the
@@ -21,25 +20,12 @@ const FLAG: Record<string, string> = {
 const pct = (v: number | null | undefined) => (v == null ? "–" : `${v}%`);
 
 export default function ScorecardTab({ opp }: { opp: Opportunity }) {
-  const toast = useToastStore((s) => s.push);
-  const qc = useQueryClient();
   const q = useQuery(bidPackageQuery(opp.id));
   const [view, setView] = useState<"score" | "input">("score");
-  const build = useMutation({
-    mutationFn: (fresh: boolean) => buildBidPackage(opp.id, fresh),
-    onSuccess: (p) => {
-      qc.setQueryData(queryKeys.bidPackage(opp.id), p);
-      qc.invalidateQueries({ queryKey: queryKeys.requirements(opp.id) });
-    },
-    onError: (e: unknown) => {
-      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      toast(detail ?? "Couldn't start the package — try again.");
-    },
-  });
 
   if (q.isLoading) return <p className="req-muted">Loading…</p>;
   const p = q.data;
-  const building = p?.status === "building" || build.isPending;
+  const building = p?.status === "building";
   const grades = p?.grades ?? [];
 
   if (!grades.length) {
@@ -50,16 +36,11 @@ export default function ScorecardTab({ opp }: { opp: Opportunity }) {
             {p?.stage ?? "Starting"}… Writing every round takes 20 to 30 minutes. You can leave this page.
           </p>
         ) : (
-          <>
-            <p className="req-muted">
-              {p?.status === "failed" && p.error
-                ? p.error
-                : "Write every round of this bid from one plan, so each document tells the same story, then score the drafts against the solicitation's own rules."}
-            </p>
-            <button className="mini-btn" onClick={() => build.mutate(false)}>
-              {p?.status === "failed" ? "Try again" : "Build the whole package"}
-            </button>
-          </>
+          <p className="req-muted">
+            {p?.status === "failed" && p.error
+              ? p.error
+              : "No scores yet. Build the whole package from the Requirements tab, and the drafts are scored here against the solicitation's own rules."}
+          </p>
         )}
       </div>
     );
@@ -81,28 +62,13 @@ export default function ScorecardTab({ opp }: { opp: Opportunity }) {
         <div className="req-head-actions">
           {building && <span className="req-muted">{p?.stage ?? "Rebuilding"}… this is the last result.</span>}
           {p?.status === "failed" && p.error && <span className="req-flag">{p.error}</span>}
-          <button
-            className="mini-btn"
-            disabled={building}
-            title="Rewrites only the documents whose plan or instructions changed, then reviews again"
-            onClick={() => build.mutate(false)}
-          >
-            {building ? "Building…" : "Update"}
-          </button>
-          {!building && (
-            <button
-              className="mini-btn"
-              title="Settles a new plan and rewrites every document. Use after the company's library changes."
-              onClick={() => {
-                if (window.confirm("Rewrite every document from a new plan? Edits made to the drafts will be replaced."))
-                  build.mutate(true);
-              }}
-            >
-              Rebuild everything
-            </button>
-          )}
         </div>
       </div>
+      {(p?.not_written ?? []).length > 0 && (
+        <p className="req-warn">
+          Not written, so not scored: {(p?.not_written ?? []).join(", ")}. Write them from the Requirements tab.
+        </p>
+      )}
       {view === "score" ? <Scores p={p!} grades={grades} /> : <Input p={p!} />}
     </div>
   );

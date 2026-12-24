@@ -115,6 +115,7 @@ export interface Opportunity {
   ingest_error?: string | null; // set when the ingest pipeline terminally failed
   // raw opportunity fields surfaced in the detail view
   source?: string; // "sam.gov" | "excel" — where this opportunity was ingested from
+  added_by?: string | null; // set when a person pasted its link or uploaded it themselves
   solicitation_number?: string;
   notice_id?: string;
   psc_code?: string;
@@ -547,6 +548,7 @@ export interface RequirementItem {
   writer_notes?: { text: string; by?: string; at?: string }[]; // what people told the writer
   files: { id: string; title: string; size?: number; generated?: boolean; edit_url?: string | null }[];
   added_by_person?: boolean;
+  replaced_by_package?: boolean; // the package wrote this as separate sections: set aside, not counted
   dropped_by_reread?: boolean; // a re-read no longer lists this, but someone had worked on it
   // Set when the whole package was built: the round this document belongs to.
   phase?: string | null;
@@ -646,6 +648,7 @@ export interface PhaseGrade {
   note?: string;
 }
 export interface BidPackage {
+  not_written?: string[]; // documents the last build could not write, by title
   status: "building" | "ready" | "failed" | null;
   stage?: string | null;
   error?: string | null;
@@ -669,6 +672,9 @@ export interface BidPackage {
     unproven_left_out: string[];
   };
 }
+/** A bid someone added themselves is already their decision to pursue it: no capture approval. */
+export const addedByPerson = (o: Pick<Opportunity, "added_by" | "source">) => !!o.added_by || o.source === "manual";
+
 const pkgUrl = (id: string) => `/api/opportunities/${id}/package`;
 export async function fetchBidPackage(id: string): Promise<BidPackage> {
   const { data } = await apiClient.get(pkgUrl(id));

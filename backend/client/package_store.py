@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from client.mongo import mongo_db
 
@@ -44,6 +45,21 @@ class PackageStore:
         # The last scorecard stays on screen while a new package is built.
         return self.set(organization_id, opportunity_id,
                         {"status": BUILDING, "stage": stage, "error": None, "stage_at": _now()})
+
+    def claim_build(self, organization_id: str, opportunity_id: str, stage: str) -> bool:
+        """Mark the package as building only if no build has it already, in one step, so two
+        clicks that land together start one build and not two."""
+        try:
+            r = self.rows.update_one(
+                {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING}},
+                {"$set": {"status": BUILDING, "stage": stage, "error": None, "stage_at": _now(),
+                          "updated_at": _now()},
+                 "$setOnInsert": {"created_at": _now()}},
+                upsert=True,
+            )
+        except DuplicateKeyError:  # a row exists and is already building
+            return False
+        return bool(r.modified_count or r.upserted_id)
 
     def stage(self, organization_id: str, opportunity_id: str, stage: str) -> None:
         self.set(organization_id, opportunity_id, {"stage": stage, "stage_at": _now()})
