@@ -25,7 +25,11 @@ const KIND_LABEL: Record<ActionKind, string> = {
   retry_capture: "Capture",
   call: "Call",
   review_docs: "Review",
-  submit: "Submit",
+  read_solicitation: "Read",
+  write_documents: "Write",
+  fix_review: "Review",
+  price_bid: "Price",
+  submit: "Send",
   check_requirements: "Requirements",
   get_pricing: "Pricing",
   write_quote: "Write",
@@ -35,6 +39,8 @@ const KIND_LABEL: Record<ActionKind, string> = {
   relationship_personal: "Personal",
   deliverable_due: "Deliverable",
   contract_ending: "Contract",
+  pursuit_step: "Upcoming",
+  pursuit_notice: "Upcoming",
 };
 
 const SNOOZE_OPTIONS: { label: string; days: number }[] = [
@@ -55,11 +61,15 @@ export interface ActionHandlers {
   onOpenDocuments: (a: ActionItem) => void;
   onOpenOpportunity: (a: ActionItem) => void;
   onOpenRequirements: (a: ActionItem) => void;
+  /** Open the bid's review (the scorecard), where the things to fix are listed. */
+  onOpenReview: (a: ActionItem) => void;
   onReplyMail: (a: ActionItem) => void;
   /** Open the relationship nudge (the drafted outreach + its evidence) for review. */
   onOpenNudge: (a: ActionItem) => void;
   /** Open the contract a deliverable / end-date card is about. */
   onOpenContract: (a: ActionItem) => void;
+  /** Open a contract being pursued before its RFP (ref_id is its key). */
+  onOpenPursuit: (a: ActionItem) => void;
 }
 
 export default function ActionCard({
@@ -72,7 +82,9 @@ export default function ActionCard({
   busy?: boolean;
 }) {
   const [snoozeOpen, setSnoozeOpen] = useState(false);
-  const closes = closesLabel(action.closes_in_days);
+  // A pursuit has no solicitation yet: its date is the day the current contract ends.
+  const pursuit = action.kind === "pursuit_step" || action.kind === "pursuit_notice";
+  const closes = pursuit ? endsLabel(action.closes_in_days) : closesLabel(action.closes_in_days);
 
   return (
     <li className={`act ${action.urgency} ${action.infeasible ? "infeasible" : ""}`}>
@@ -149,6 +161,15 @@ function closesLabel(days?: number | null): { text: string; tone: string } | nul
   return { text: `Closes in ${days} days`, tone: "ok" };
 }
 
+/** For a contract being pursued before its RFP: when the current contract ends. */
+function endsLabel(days?: number | null): { text: string; tone: string } | null {
+  if (days == null) return null;
+  if (days < 0) return { text: "Contract has ended", tone: "overdue" };
+  if (days === 0) return { text: "Contract ends today", tone: "overdue" };
+  if (days <= 60) return { text: `Contract ends in ${days} ${days === 1 ? "day" : "days"}`, tone: days <= 30 ? "soon" : "ok" };
+  return { text: `Contract ends in ${Math.round(days / 30.4)} months`, tone: "ok" };
+}
+
 /** The kind-specific control. This is the part that makes the card a task and not a link. */
 function primary(a: ActionItem, h: ActionHandlers, busy?: boolean) {
   switch (a.kind) {
@@ -196,6 +217,32 @@ function primary(a: ActionItem, h: ActionHandlers, busy?: boolean) {
           Review the list
         </button>
       );
+    // The proposal steps open the bid where that step's work is. The card stays until the
+    // work is done: Collecct closes it when the documents are written, fixed or priced.
+    case "read_solicitation":
+    case "write_documents":
+    case "price_bid":
+      return (
+        <button className="act-btn" onClick={() => h.onOpenRequirements(a)} disabled={busy}>
+          {a.kind === "read_solicitation"
+            ? "Open the bid"
+            : a.kind === "write_documents"
+              ? "Write the documents"
+              : "Price this bid"}
+        </button>
+      );
+    case "fix_review":
+      return (
+        <button className="act-btn" onClick={() => h.onOpenReview(a)} disabled={busy}>
+          See what to fix
+        </button>
+      );
+    case "submit":
+      return (
+        <button className="act-btn" onClick={() => h.onOpenRequirements(a)} disabled={busy}>
+          Download and send
+        </button>
+      );
     case "reply_mail":
       return (
         <button className="act-btn" onClick={() => h.onReplyMail(a)} disabled={busy}>
@@ -210,6 +257,14 @@ function primary(a: ActionItem, h: ActionHandlers, busy?: boolean) {
           Review &amp; send
         </button>
       );
+    case "pursuit_step":
+    case "pursuit_notice":
+      // Opens the pursuit, where the step's facts, people and notices are.
+      return (
+        <button className="act-btn" onClick={() => h.onOpenPursuit(a)} disabled={busy}>
+          {a.kind === "pursuit_notice" ? "Check the notice" : "Open the pursuit"}
+        </button>
+      );
     case "deliverable_due":
     case "contract_ending":
       return (
@@ -217,7 +272,6 @@ function primary(a: ActionItem, h: ActionHandlers, busy?: boolean) {
           Open contract
         </button>
       );
-    case "submit":
     default:
       return (
         <button className="act-btn" onClick={() => h.onOpenOpportunity(a)} disabled={busy}>

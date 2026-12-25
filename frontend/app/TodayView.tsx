@@ -145,12 +145,26 @@ export default function TodayView({
       onOpenDocuments: (a) => a.opportunity_id && onOpenDocuments(a.opportunity_id),
       onOpenOpportunity: (a) => a.opportunity_id && onOpenOpportunity(a.opportunity_id),
       onOpenRequirements: (a) => a.opportunity_id && onOpenRequirements(a.opportunity_id),
+      // The review lives on the bid's scorecard tab.
+      onOpenReview: (a) => {
+        if (!a.opportunity_id) return;
+        const ui = useUiStore.getState();
+        ui.setSelectedId(a.opportunity_id);
+        ui.setTab("scorecard");
+        ui.setView("pipeline");
+      },
       onReplyMail: () => onOpenMail(),
       // Opens the drafted outreach; the card STAYS until the rep sends or dismisses in the
       // dialog (which closes the paired action server-side). ref_id is the nudge id.
       onOpenNudge: (a) => a.ref_id && setOpenNudgeId(a.ref_id),
       // Opens the contract; the card stays until the deliverable is sent (then it closes
       // itself) or the rep ticks it off.
+      // Opens the pursuit in Upcoming; the card stays until its step is ticked off there or here.
+      onOpenPursuit: (a) => {
+        if (!a.ref_id) return;
+        useUiStore.getState().setOpenPursuitKey(a.ref_id);
+        useUiStore.getState().setView("upcoming");
+      },
       onOpenContract: (a) => {
         const id = a.contract_id ?? a.ref_id;
         if (!id) return;

@@ -1205,6 +1205,11 @@ export type ActionKind =
   | "retry_capture"
   | "call"
   | "review_docs"
+  // The proposal, in the order the bid page shows it.
+  | "read_solicitation"
+  | "write_documents"
+  | "fix_review"
+  | "price_bid"
   | "submit"
   // GSA quote flow (Organisation settings → Task flow): ticked off in order.
   | "check_requirements"
@@ -1217,7 +1222,10 @@ export type ActionKind =
   | "relationship_personal"
   // Contracts (post-award) — not tied to a pursuit. `ref_id` / `contract_id` is the contract.
   | "deliverable_due"
-  | "contract_ending";
+  | "contract_ending"
+  // Upcoming — a contract being pursued before its RFP. `ref_id` is that contract's key.
+  | "pursuit_step"
+  | "pursuit_notice";
 export type ActionUrgency = "critical" | "high" | "normal";
 
 export interface ActionItem {

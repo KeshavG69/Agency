@@ -35,6 +35,7 @@ import tasks.resync_tasks  # noqa: E402,F401
 import tasks.sam_radar_tasks  # noqa: E402,F401
 import tasks.sam_document_tasks  # noqa: E402,F401
 import tasks.sharepoint_tasks  # noqa: E402,F401
+import tasks.upcoming_tasks  # noqa: E402,F401
 
 celery_app.autodiscover_tasks(packages=["tasks"], force=True)
 
@@ -125,6 +126,19 @@ celery_app.conf.beat_schedule = {
     "action-plan-daily": {
         "task": "action_plan.daily",
         "schedule": crontab(hour=12, minute=0),
+    },
+    # Contracts about to end at the agencies each company sells to, scored against its own past
+    # awards. Weekly, because end dates move slowly and the public guide this follows is weekly.
+    # Monday 10:00, before the SAM.gov scan, so the week opens with it.
+    # Each contract being pursued: has its re-bid appeared, was it extended, was the work
+    # awarded again? Daily, 11:30, after the SAM.gov scan and before the day's plan is built.
+    "upcoming-check-pursuits": {
+        "task": "upcoming.check_pursuits",
+        "schedule": crontab(hour=11, minute=30),
+    },
+    "upcoming-weekly": {
+        "task": "upcoming.weekly",
+        "schedule": crontab(hour=10, minute=0, day_of_week=1),
     },
 }
 # A run the worker hasn't started within the hour is dropped. Without this, beat keeps

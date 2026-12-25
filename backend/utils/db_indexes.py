@@ -116,6 +116,13 @@ _INDEXES: list[tuple[str, list, dict]] = [
     # The list: an org's contracts, most recently changed first.
     ("contracts", [("organization_id", ASCENDING), ("updated_at", DESCENDING)], {}),
 
+    # ---- upcoming bids -------------------------------------------------------------
+    # One profile per company; one row per expiring contract, replaced by each scan.
+    ("upcoming_profiles", [("organization_id", ASCENDING)], {"unique": True}),
+    ("upcoming_contracts", [("organization_id", ASCENDING), ("key", ASCENDING)], {"unique": True}),
+    # One pursuit per contract: a double click on Pursue must not make two.
+    ("upcoming_pursuits", [("organization_id", ASCENDING), ("key", ASCENDING)], {"unique": True}),
+
     # One checklist per opportunity.
     ("proposal_requirements", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING)], {"unique": True}),
     ("capability_matrices", [("organization_id", ASCENDING), ("opportunity_id", ASCENDING)], {"unique": True}),
