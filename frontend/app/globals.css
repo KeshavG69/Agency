@@ -1294,3 +1294,135 @@ body:has(.detail.open) .filterbar { display: none; }
   .sidenav .logo-word { display: none; }
   .sidenav .sn-word::before { content: none; }
 }
+
+
+/* ============================================================================
+   PHONE WIDTH (up to 640px)
+   The app was laid out for a desk. On a phone the menu took a sixth of the width,
+   Today's buttons sat on top of the card titles, the list ran off the right edge
+   and a bid's header filled the screen. Each is handled here.
+   ============================================================================ */
+@media (max-width: 640px) {
+  /* The menu becomes a bar along the bottom, where a thumb reaches it. */
+  .console { flex-direction: column-reverse; height: 100dvh; }
+  .sidenav,
+  .sidenav.collapsed {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    min-height: 0;
+    border-right: 0;
+    border-top: 1px solid var(--border);
+  }
+  .sidenav .sn-top { display: none; }
+  .sidenav .sn-nav,
+  .sidenav.collapsed .sn-nav {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sidenav .sn-nav::-webkit-scrollbar { display: none; }
+  .sidenav .sn-group { display: flex; flex-direction: row; gap: 2px; }
+  .sidenav .sn-group + .sn-group { margin: 0 0 0 6px; padding: 0 0 0 8px; border-top: 0; border-left: 1px solid var(--border); }
+  .sidenav .sn-item,
+  .sidenav.collapsed .sn-item { width: 44px; height: 44px; padding: 0; flex-shrink: 0; }
+  .sidenav .sn-theme,
+  .sidenav.collapsed .sn-theme { padding: 0 2px; }
+  .sidenav .sn-theme-btn { width: 44px; height: 44px; }
+  .sidenav .sn-user,
+  .sidenav.collapsed .sn-user { border-top: 0; padding: 6px 10px 6px 4px; }
+  .sn-menu { left: auto; right: 8px; }
+
+  /* Today: the task on top, its buttons underneath, never side by side. */
+  .today { padding: 20px 16px 32px; }
+  .today-head { gap: 12px; margin-bottom: 18px; }
+  .today-head h1 { font-size: 22px; }
+  .act { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
+  .act-top { flex-wrap: wrap; gap: 6px 8px; }
+  .act-side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .act-due { order: -1; flex-basis: 100%; }
+  .act-secondary { margin-left: auto; }
+
+  /* Pipeline: the name, the decision and the date. The rest is on the bid's page. */
+  .filterbar { padding: 10px 12px; gap: 8px; }
+  .fb-decisions { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 2px; scrollbar-width: none; flex: 1; min-width: 0; }
+  .fb-decisions::-webkit-scrollbar { display: none; }
+  .fb-pill { flex-shrink: 0; }
+  .list-head { padding: 16px 12px 12px; }
+  .list-head-row { flex-wrap: wrap; gap: 10px; }
+  .opp-table thead th:nth-child(3),
+  .opp-table thead th:nth-child(6),
+  .opp-table thead th:nth-child(7),
+  .opp-table td.col-agency,
+  .opp-table td.col-pri,
+  .opp-table td.col-source { display: none; }
+  .opp-table thead th,
+  .opp-table td { padding-left: 12px; padding-right: 12px; }
+  .opp-table .ot-title { white-space: normal; overflow: visible; }
+  .opp-table .row-dec { display: none; }
+
+  /* A bid: a short header, steps as marks with only the current one named, content first. */
+  .sheet-actions { display: none; }
+  .detail-head,
+  .detail-head.record-head { padding: 14px 16px 16px; }
+  .dh-top { padding-right: 0; gap: 12px; }
+  .detail h1 { font-size: 20px; }
+  .dh-sub { font-size: 12.5px; gap: 4px 10px; }
+  .verdict-card .vp { font-size: 22px; }
+  .bid-steps { margin-top: 16px; }
+  .bid-steps .bs button { padding-right: 0; gap: 6px; }
+  .bs-note { display: none; }
+  .bs-label { font-size: 12.5px; white-space: nowrap; }
+  .bs:not(.now):not(.busy) .bs-label { display: none; }
+  .bid-blocker { margin-top: 12px; font-size: 13px; }
+  .record-nav { padding: 6px 12px; }
+  .record-main { margin: 12px; padding: 16px; }
+  .record-rail { order: 3; padding: 0 12px 16px; border-bottom: 0; }
+  .sub-nav { gap: 18px; overflow-x: auto; scrollbar-width: none; }
+  .sub-nav button { flex-shrink: 0; }
+  .detail-foot { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 16px; }
+  .detail-foot .btn { width: 100%; justify-content: center; text-align: center; }
+  .detail-foot .foot-note { margin-left: 0; max-width: none; text-align: left; }
+}
+@media (max-width: 640px) {
+  /* The list must fit the screen: no tick column, and the name gives up its minimum width. */
+  .opp-table { table-layout: auto; }
+  .opp-table .col-chk,
+  .opp-table thead th:first-child { display: none; }
+  .opp-table .col-title { min-width: 0; max-width: none; }
+  .opp-table .ot-title { max-width: none; }
+  .opp-table td.col-deadline,
+  .opp-table td.col-stage { font-size: 12.5px; padding-left: 6px; }
+  .opp-table thead th { font-size: 12px; }
+  /* The bottom bar: eight sections, the theme switch and the account, in one row. */
+  .sidenav .sn-item,
+  .sidenav.collapsed .sn-item { width: 36px; height: 44px; }
+  .sidenav .sn-group + .sn-group { margin-left: 2px; padding-left: 4px; }
+  .sidenav .sn-theme-btn { width: 34px; }
+  .sidenav .sn-nav,
+  .sidenav.collapsed .sn-nav { padding: 6px 4px 6px 8px; gap: 0; }
+  .sidenav .sn-group { gap: 0; }
+}
+@media (max-width: 640px) {
+  /* The decision and the date take only the room they need; the name takes the rest. */
+  .opp-table { width: 100%; min-width: 0; }
+  .opp-table td.col-stage,
+  .opp-table td.col-deadline,
+  .opp-table thead th:nth-child(4),
+  .opp-table thead th:nth-child(5) { width: 1%; min-width: 0; white-space: nowrap; }
+  .opp-table td.col-title { width: auto; }
+}
+@media (max-width: 640px) {
+  /* All eight sections visible in the bar without scrolling on a 375px phone. */
+  .sidenav .sn-item,
+  .sidenav.collapsed .sn-item { width: 33px; }
+  .sidenav .sn-theme-btn { width: 32px; }
+  .sidenav .sn-user,
+  .sidenav.collapsed .sn-user { padding: 6px 8px 6px 2px; }
+}

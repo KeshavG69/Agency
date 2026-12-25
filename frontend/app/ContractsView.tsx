@@ -132,7 +132,7 @@ function ContractList({ onOpen }: { onOpen: (id: string) => void }) {
             <div className="ct-empty-t">No contracts yet</div>
             <p>
               Mark a bid <b>Won</b> on its page and its contract appears here, using the bid&apos;s
-              SharePoint folder. For a contract you already hold, use <b>+ Add contract</b>.
+              folder. For a contract you already hold, use <b>+ Add contract</b>.
             </p>
           </div>
         ) : (
@@ -322,7 +322,7 @@ function ContractPage({ id, onBack }: { id: string; onBack: () => void }) {
                   <RailRow key={`${p.side}-${p.role}`} label={p.role} value={p.name || "Not assigned"} tone={p.name ? undefined : "muted"} />
                 ))}
               </RailCard>
-              <RailCard title="SharePoint folder">
+              <RailCard title="Contract folder">
                 {folderUrl ? (
                   <>
                     <a className="rc-link" href={folderUrl} target="_blank" rel="noreferrer">
