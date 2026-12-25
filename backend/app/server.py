@@ -28,6 +28,7 @@ from routers import (
     relationships,
     requirements,
     sharepoint,
+    upcoming,
     users,
     webhooks,
     workspace,
@@ -164,6 +165,7 @@ app.include_router(priceiq.router)
 app.include_router(mail.router)
 app.include_router(mail_triage.router)
 app.include_router(relationships.router)
+app.include_router(upcoming.router)
 app.include_router(webhooks.router)
 # --- authentication / org-tenancy (ported from PriceIQ) ---
 app.include_router(auth.router, prefix="/api", tags=["authentication"])

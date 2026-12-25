@@ -737,7 +737,7 @@ class CRMStore:
         "bid_decision", "priority_score", "risk_level", "risk_factors", "ingesting",
         "capture_approved", "captured_at", "capture_failed_at", "capture_error",
         "capture_reviewed_at", "poc_name", "poc_email", "recommended_contacts",
-        "contract_vehicle", "source", "added_by", "requirements_approved_at",
+        "contract_vehicle", "source", "added_by", "requirements_approved_at", "posted_date",
     )}
 
     # Exactly what call_plan() reads to build a card, and nothing else. Same reasoning as

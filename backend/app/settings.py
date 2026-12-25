@@ -123,6 +123,7 @@ class Settings(BaseSettings):
     CAPTURE_MODEL: str = DEFAULT_TEXT_MODEL  # capture strategy + deliverables
     MAIL_MODEL: str = DEFAULT_TEXT_MODEL     # outreach drafting
     BRIEF_MODEL: str = DEFAULT_TEXT_MODEL    # call brief (org-level meeting prep)
+    UPCOMING_MODEL: str = DEFAULT_TEXT_MODEL  # fit score for contracts about to end
 
     # Manual opportunity upload — the small/fast model that digests big solicitation
     # packages. If the whole package fits (<= STUFF_MAX) it's kept verbatim with no

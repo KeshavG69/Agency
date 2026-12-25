@@ -37,6 +37,10 @@ ActionKind = Literal[
     "retry_capture",    # the capture run died
     "call",             # talk to the customer
     "review_docs",      # capture produced documents nobody has looked at
+    "read_solicitation",  # the files have not been read into a checklist yet
+    "write_documents",    # the checklist is ready; the documents are not written
+    "fix_review",         # the review found things that could get the offer rejected
+    "price_bid",          # the documents are written but the bid has no price
     "submit",           # get the response in
     # GSA quote flow (Organisation settings → Task flow): human steps ticked off in order.
     "check_requirements",  # list what the RFQ requires
@@ -51,6 +55,10 @@ ActionKind = Literal[
     # Contracts (post-award) — NOT tied to a pursuit. ref_id is the CONTRACT id.
     "deliverable_due",  # one submission of a contract deliverable is coming due (or overdue)
     "contract_ending",  # the period of performance ends in 120 / 60 / 30 days
+    # Upcoming (before the RFP) — NOT tied to a pursuit in the Pipeline. ref_id is the key of
+    # the contract being pursued (client/pursuit_service.py).
+    "pursuit_step",     # the next step on a contract the company is going after
+    "pursuit_notice",   # that contract's office posted a notice that may be the re-bid
 ]
 
 # critical = we are past the point this step should have been done

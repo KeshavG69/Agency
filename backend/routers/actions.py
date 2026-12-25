@@ -203,13 +203,36 @@ def mark_done(action_id: str, current_user: dict = Depends(get_current_user)) ->
     # Submitted in the pipeline.
     if kind == "submit" and opp_id:
         get_crm_store().set_stage(opp_id, str(current_user["organization_id"]), "Submitted")
+    # A pursuit's card is always its next step: ticking the card ticks that step on the pursuit
+    # and brings the following one up at once.
+    if kind == "pursuit_step" and action.get("ref_id"):
+        _finish_pursuit_step(str(current_user["organization_id"]), action["ref_id"],
+                             current_user.get("email") or "")
     # The GSA quote steps advance only when a person ticks one off, so raise the next one now
     # rather than at tomorrow's run (or after the replan debounce).
     from tasks.action_plan_tasks import GSA_MANUAL_KINDS, plan_org_actions
 
-    if kind in GSA_MANUAL_KINDS or kind == "submit":
+    # The proposal steps are the same: ticking one off by hand should bring up the next now.
+    proposal = {"read_solicitation", "write_documents", "fix_review", "price_bid"}
+    if kind in GSA_MANUAL_KINDS or kind in proposal or kind == "submit":
         plan_org_actions.delay(str(current_user["organization_id"]))
     return action
+
+
+def _finish_pursuit_step(org: str, key: str, by: str) -> None:
+    try:
+        from agent.pursuit import next_step
+        from client import pursuit_service as svc
+        from client.upcoming_store import get_upcoming_store
+        from routers.upcoming import set_step
+
+        pursuit = get_upcoming_store().pursuit(org, key)
+        step = next_step(pursuit, svc.today_utc()) if pursuit else None
+        if step:
+            set_step(org, key, step["id"], True, by)
+            svc.plan_cards(org)
+    except Exception:  # noqa: BLE001 — the card is closed either way; the page still shows the step
+        logger.exception("Could not tick the pursuit step for %s", key)
 
 
 @router.post("/{action_id}/snooze")

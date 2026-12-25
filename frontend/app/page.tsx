@@ -77,6 +77,7 @@ import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
 import Logo from "@/components/Logo";
 import { BidSteps, SubNav, useBidProgress } from "./BidSteps";
 import ContractsView from "./ContractsView";
+import UpcomingView from "./UpcomingView";
 import { OUTCOMES, type Outcome, contractForOpportunityQuery, setOpportunityOutcome } from "@/lib/contracts";
 import { useUiStore, type ViewKey, type TabKey } from "@/lib/stores/uiStore";
 import { useToastStore } from "@/lib/stores/toastStore";
@@ -1267,6 +1268,10 @@ function Console({ user }: { user: User }) {
       ) : view === "contracts" ? (
         <section className="graph-pane">
           <ContractsView />
+        </section>
+      ) : view === "upcoming" ? (
+        <section className="graph-pane">
+          <UpcomingView isAdmin={isAdmin} />
         </section>
       ) : view === "org" ? (
         <section className="graph-pane">

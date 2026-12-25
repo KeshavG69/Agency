@@ -12,6 +12,7 @@ const GLYPHS: Record<ViewKey, ReactNode> = {
   today: <path d="M9 11l3 3 8-8M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9" />,
   dashboard: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
   pipeline: <path d="M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v6h-4z" />,
+  upcoming: <path d="M12 7v5l3 2M21 12a9 9 0 11-3.2-6.9M21 4v4h-4" />,
   callplan: (
     <path d="M22 16.9v3a2 2 0 01-2.2 2 19.8 19.8 0 01-8.6-3.1 19.5 19.5 0 01-6-6A19.8 19.8 0 012.1 4.2 2 2 0 014.1 2h3a2 2 0 012 1.7c.1.9.4 1.8.7 2.7a2 2 0 01-.5 2.1L8 9.8a16 16 0 006 6l1.3-1.3a2 2 0 012.1-.4c.9.3 1.8.6 2.7.7a2 2 0 011.7 2z" />
   ),
@@ -34,6 +35,7 @@ const GROUPS: { label: string; items: { key: ViewKey; label: string; admin?: boo
     items: [
       { key: "today", label: "Today" },
       { key: "pipeline", label: "Pipeline" },
+      { key: "upcoming", label: "Upcoming" },
       { key: "callplan", label: "Calls" },
       { key: "contracts", label: "Contracts" },
       { key: "contacts", label: "Contacts" },

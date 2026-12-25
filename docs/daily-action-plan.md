@@ -406,3 +406,23 @@ snoozing a card removes it optimistically, persists, and **survives a replan** (
   right fix is upstream (fewer, better Bids) rather than hiding them here.
 - **`reply_mail` opens the Dashboard**, not the specific triage card. Wiring it to the exact
   card needs the same store hand-off `prepCallFor` uses for calls.
+
+## 12. The steps now follow the bid page (2026-12-26)
+
+The ladder in §4 was written before Collecct wrote proposals. It stopped at capture, so a bid
+with twelve documents written and no price still read "Approve capture", and a bid a person
+added went silent once its call was ticked off. What changed in `tasks/action_plan_tasks.py`:
+
+- **The steps are the bid page's** (`frontend/app/BidSteps.tsx`): analyse, decide, approve
+  capture, read the solicitation, write the documents, fix the review findings, price, send.
+  The proposal steps read the checklist and the package (`_proposal_state`, two queries per org).
+- **A go-ahead is any of three things** (`_committed`): the person added the bid, approved
+  capture, or the checklist already exists. "Approve capture" is asked only before that.
+- **Calls and capture-document review are side cards** (`SIDE_STEPS`), on their own card beside
+  the step. As steps they hid the next one. They show only on a committed bid, and not on one
+  that closed more than 60 days ago.
+- **A bid a person added ignores the Analyst's Watch or No-Bid**, as its page already did.
+- **An undated notice stops asking after 60 days** (`UNDATED_DAYS`) unless someone committed to
+  it. All 32 of Nexagen's "Decide" cards were June and July notices with no response date.
+
+Dry-run on Nexagen: 54 open cards before, 18 after.

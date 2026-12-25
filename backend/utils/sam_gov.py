@@ -849,3 +849,66 @@ def public_opportunity(notice_id: str) -> Opportunity | None:
         extra={"via": "pasted-link", "set_aside_code": set_aside, "import_warning": warning,
                "response_deadline_full": (sol.get("deadlines") or {}).get("response")},
     )
+
+
+# ---------------------------------------------------------------------------------------
+# Looking for one contract's re-bid: every notice from one contracting office
+# ---------------------------------------------------------------------------------------
+# The same public search, asked a different way. The daily pull only brings in open notices in
+# a company's own NAICS codes. A re-bid can be posted under another code, and by the time
+# someone looks it may already be closed or awarded, so this asks the office directly: all of
+# its notices since a date, open or not, including award notices (which name the winner).
+
+def sam_office_ids(office_name: str) -> list[str]:
+    """SAM.gov's ids for a contracting office, by its name.
+
+    One name is often several records (ACC-APG has one per buying code), and nothing maps a
+    name to them directly, so this searches for the name and keeps the offices on the results
+    that are called exactly that.
+    """
+    name = " ".join((office_name or "").split())
+    if not name:
+        return []
+    params = {"index": "opp", "mode": "search", "mfe": "opp", "sort": "-modifiedDate",
+              "page": "0", "size": "200", "q": name, "qMode": "EXACT"}
+    resp = httpx.get(_SGS_SEARCH_URL, params=params, headers=_SGS_HEADERS, timeout=_SGS_TIMEOUT)
+    resp.raise_for_status()
+    ids: dict[str, int] = {}
+    for rec in ((resp.json() or {}).get("_embedded") or {}).get("results") or []:
+        last = (rec.get("organizationHierarchy") or [{}])[-1]
+        if (last.get("name") or "").strip().lower() == name.lower() and last.get("organizationId"):
+            ids[str(last["organizationId"])] = ids.get(str(last["organizationId"]), 0) + 1
+    return [i for i, _ in sorted(ids.items(), key=lambda kv: -kv[1])][:8]
+
+
+def sam_office_notices(office_id: str, since: date, naics: str | None = None,
+                       psc: str | None = None) -> list[dict]:
+    """One office's notices published since `since`, open or closed, for one NAICS or service
+    code. Each: id, title, type, active, posted, due, solicitation number, office, winner."""
+    params = {"index": "opp", "mode": "search", "mfe": "opp", "sort": "-modifiedDate",
+              "page": "0", "size": "200", "organization_id": office_id,
+              "publish_date.from": f"{since.isoformat()}-00:00",
+              "publish_date.to": f"{(_utc_today() + timedelta(days=1)).isoformat()}-00:00"}
+    if naics:
+        params["naics"] = naics
+    if psc:
+        params["psc"] = psc
+    resp = httpx.get(_SGS_SEARCH_URL, params=params, headers=_SGS_HEADERS, timeout=_SGS_TIMEOUT)
+    resp.raise_for_status()
+    out = []
+    for rec in ((resp.json() or {}).get("_embedded") or {}).get("results") or []:
+        if rec.get("isCanceled"):
+            continue
+        nid = rec.get("_id")
+        out.append({
+            "id": nid, "title": (rec.get("title") or "").strip(),
+            "type": (rec.get("type") or {}).get("value"),
+            "active": bool(rec.get("isActive")),
+            "posted_date": str(rec.get("publishDate") or "")[:10] or None,
+            "response_deadline": str(rec.get("responseDate") or "")[:10] or None,
+            "solicitation_number": rec.get("solicitationNumber"),
+            "office": (rec.get("organizationHierarchy") or [{}])[-1].get("name"),
+            "awardee": ((rec.get("award") or {}).get("awardee") or {}).get("name"),
+            "link": f"https://sam.gov/opp/{nid}/view" if nid else None,
+        })
+    return out
