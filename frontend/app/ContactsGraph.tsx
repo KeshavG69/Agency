@@ -276,7 +276,7 @@ export default function ContactsGraph() {
 
   const heading = (
     <div>
-      <h2>Network</h2>
+      <h2>Contacts</h2>
       <div className="graph-sub">
         {people.length} people · {companies} companies · from your Outlook
       </div>
