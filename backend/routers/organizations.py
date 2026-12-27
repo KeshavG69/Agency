@@ -73,6 +73,12 @@ class SamFeedSettings(BaseModel):
     agencies: list[str] | None = None
 
 
+class UpcomingWeeklySettings(BaseModel):
+    """The Monday scan for contracts about to end. Off until an admin turns it on."""
+
+    enabled: bool | None = None
+
+
 def _clean_list(raw: str | list[str]) -> list[str]:
     """Comma-separated string or list -> trimmed, de-duped (case-insensitive), order kept."""
     items = raw.split(",") if isinstance(raw, str) else raw
@@ -96,6 +102,8 @@ class OrgUpdateRequest(BaseModel):
     # The contract vehicles this firm holds (GSA MAS, OASIS+ …) — picked from on a manual upload.
     contract_vehicles: str | list[str] | None = None
     sam_feed: SamFeedSettings | None = None
+    # The Monday scan for contracts about to end (tasks/upcoming_tasks.py). Off by default.
+    upcoming_weekly: UpcomingWeeklySettings | None = None
     # "capture" = the full DoD-style pursuit (call the customer, capture docs); "gsa_quote" =
     # the short RFQ turnaround: review, decide, check requirements, price, write, submit.
     task_flow: str | None = None
@@ -152,6 +160,8 @@ def update_organization(body: OrgUpdateRequest, current_user: dict = Depends(req
             updates["settings.sam_feed.enabled"] = body.sam_feed.enabled
         if body.sam_feed.agencies is not None:
             updates["settings.sam_feed.agencies"] = _clean_list(body.sam_feed.agencies)
+    if body.upcoming_weekly is not None and body.upcoming_weekly.enabled is not None:
+        updates["settings.upcoming_weekly.enabled"] = body.upcoming_weekly.enabled
     if body.task_flow is not None:
         from utils.org_settings import TASK_FLOWS
 

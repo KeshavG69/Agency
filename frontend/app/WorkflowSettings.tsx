@@ -5,7 +5,8 @@ import { organizationsApi, type Organization, type OrgWorkflow, type TaskFlow } 
 
 /**
  * Organisation settings → "How you bid": the contract vehicles this firm holds, which SAM.gov
- * notices the daily feed brings in, and the task flow every pursuit follows.
+ * notices the daily feed brings in, whether the Monday scan for contracts about to end runs,
+ * and the task flow every pursuit follows.
  *
  * Mounted with `key={org.id}` by the panel, so the editable state is seeded once from the
  * server and a background refetch never overwrites what the admin is typing.
@@ -100,6 +101,7 @@ export default function WorkflowSettings({
   const [vehicles, setVehicles] = useState<string[]>(workflow.contract_vehicles);
   const [feedOn, setFeedOn] = useState(workflow.sam_feed.enabled);
   const [agencies, setAgencies] = useState<string[]>(workflow.sam_feed.agencies);
+  const [weeklyOn, setWeeklyOn] = useState(workflow.upcoming_weekly?.enabled ?? false);
   const [flow, setFlow] = useState<TaskFlow>(workflow.task_flow);
   const [downloaders, setDownloaders] = useState<string[]>(workflow.download_allowed);
   const [saving, setSaving] = useState(false);
@@ -112,6 +114,7 @@ export default function WorkflowSettings({
       const updated = await organizationsApi.updateOrganization({
         contract_vehicles: vehicles,
         sam_feed: { enabled: feedOn, agencies },
+        upcoming_weekly: { enabled: weeklyOn },
         task_flow: flow,
         download_allowed: downloaders,
       });
@@ -170,6 +173,24 @@ export default function WorkflowSettings({
           ) : (
             <div className="wf-hint">Off — only opportunities you add by hand will appear.</div>
           )}
+        </div>
+
+        <div className="wf-field">
+          <label className="wf-label">Upcoming contracts</label>
+          <label className="wf-toggle">
+            <input
+              type="checkbox"
+              checked={weeklyOn}
+              disabled={!isAdmin}
+              onChange={(e) => setWeeklyOn(e.target.checked)}
+            />
+            Scan for contracts about to end every Monday
+          </label>
+          <div className="wf-hint">
+            {weeklyOn
+              ? "On. Every Monday Collecct looks for contracts ending in the next 24 months and scores each one for fit. Each scan uses AI credit."
+              : "Off. Nothing is scanned by itself. Scan now on the Upcoming page still works whenever you want a fresh list."}
+          </div>
         </div>
 
         <div className="wf-field">

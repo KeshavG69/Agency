@@ -243,17 +243,25 @@ def scan_org(organization_id: str) -> dict:
 
 @celery_app.task(name="upcoming.weekly")
 def weekly() -> dict:
-    """Beat entrypoint: every company with a UEI, once a week."""
+    """Beat entrypoint, once a week: every company with a UEI whose admin turned the weekly scan
+    on (Organisation settings). It is off by default, because each scan spends AI credit on fit
+    scores. "Scan now" (the router's own call to `scan_org`) doesn't come through here, so a
+    person can always scan by hand."""
     from auth.database import get_mongodb_client
+    from utils.org_settings import org_settings
 
     db = get_mongodb_client().get_database()
-    started = 0
+    started = skipped = 0
     for org in db["organizations"].find({"uei": {"$nin": [None, ""]}}, {"_id": 1}):
         oid = str(org["_id"])
+        if not org_settings(oid)["upcoming_weekly"]["enabled"]:
+            skipped += 1
+            continue
         if get_upcoming_store().begin_scan(oid):
             scan_org.delay(oid)
             started += 1
-    return {"started": started}
+    logger.info("Upcoming weekly: started %d, skipped %d with the weekly scan off", started, skipped)
+    return {"started": started, "skipped_off": skipped}
 
 
 @celery_app.task(name="upcoming.check_pursuits")
