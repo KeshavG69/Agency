@@ -222,18 +222,25 @@ class Settings(BaseSettings):
     # The last read of each drafted document: is everything it names the current industry
     # standard (agent/standards_reviewer.py). It needs to KNOW what is current, so not the cheap one.
     STANDARDS_MODEL: str = "anthropic/claude-haiku-5.5"
-    # The writer's prose is reworded by an open-weight model before it is rendered, so the
-    # writer's own text watermark doesn't reach the government (utils/rewrite_pass.py). A
-    # watermark is added by whoever runs the model, so the hosts are pinned to US inference hosts
-    # serving Gemma 4 at bf16/fp8, never Google's own API, with no fallback to anyone else.
+    # The writer's prose is reworded by a second model before it is rendered, so the writer's own
+    # text watermark doesn't reach the government (utils/rewrite_pass.py). The host is pinned,
+    # with no fallback to anyone else.
+    # Mistral 5 Flash since 2026-12-28 (the user's choice after a side-by-side test): on the same
+    # passages it kept who does the work and every commitment word, where Inkling changed both
+    # and Gemma 4 flattened the prose ("basic writing", Parth). The trade: Mistral is its only
+    # host on OpenRouter, so the model's maker picks the words. Whether Mistral marks its text is
+    # not known. For a model run by a neutral host instead: thinkingmachines/inkling with
+    # REWRITE_PROVIDERS=modal, REWRITE_QUANTIZATIONS=nvfp4,unknown, REWRITE_REASONING=off.
     # OpenRouter by default; it does NOT follow LLM_BASE_URL. To run it on the lab box instead
     # (the only setup where nobody else runs the model), set REWRITE_BASE_URL to the tunnel and
     # REWRITE_MODEL to the id it serves (gemma4-31b). Empty REWRITE_MODEL = off.
-    REWRITE_MODEL: str = "google/gemma-4-31b-it"
-    REWRITE_PROVIDERS: str = "deepinfra,crusoe,parasail,modal"
-    # Which weights the hosts may serve. fp4 is left out by default for quality; a model trained
-    # for 4-bit (NVIDIA Nemotron's NVFP4) can list it.
-    REWRITE_QUANTIZATIONS: str = "bf16,fp8,unknown"
+    REWRITE_MODEL: str = "mistralai/mistral-5-flash"
+    REWRITE_PROVIDERS: str = "mistral"
+    # Which weights the host may serve ("unknown" is what Mistral and Modal report).
+    REWRITE_QUANTIZATIONS: str = "unknown"
+    # Mistral 5 Flash refuses to run with thinking off (HTTP 400), so it thinks at the lowest
+    # effort. "off" turns thinking off, for a model that allows it (Inkling, Gemma 4).
+    REWRITE_REASONING: str = "low"
     REWRITE_BASE_URL: str = ""
     # /api/health/threads (who holds the container's threads) is off until this is set; callers
     # send it as the X-Diagnostics-Token header. Staff-only: it shows server internals.
