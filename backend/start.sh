@@ -54,6 +54,13 @@ supervise() {
   done
 }
 
+# A move to a new host (utils/copy_from_live.py): with COPY_SOURCE_MONGODB_URL set, pull the
+# other deployment's data in, in the background so the health check is not kept waiting. It
+# refuses on its own unless this deployment is safe to hold real accounts.
+if [ -n "${COPY_SOURCE_MONGODB_URL:-}" ]; then
+  python -m utils.copy_from_live &
+fi
+
 case "$ROLE" in
   web)         exec $WEB ;;
   worker)      exec $WORKER ;;
