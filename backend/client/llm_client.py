@@ -202,7 +202,7 @@ class LLMClient:
         base_url = base_url or settings.llm_base_url
         max_tokens = max_tokens or 10000
         temperature = 0.1 if temperature is None else temperature
-        if settings.ANTHROPIC_API_KEY and model.startswith("anthropic/") and not settings.llm_is_self_hosted:
+        if settings.has_anthropic_key and model.startswith("anthropic/") and not settings.llm_is_self_hosted:
             # A new client object for every agent, so no state is shared between writers.
             return _claude(model, max_tokens, reasoning_effort, timeout)
         extra_body = dict(settings.llm_extra_body)
