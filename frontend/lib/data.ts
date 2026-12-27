@@ -4,9 +4,9 @@
 // the Excel upload (multipart), which uses fetch with a manual auth header.
 
 import apiClient from "@/lib/api/client";
+import { API_BASE } from "@/lib/api/base";
 
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
+export { API_BASE };
 
 function authHeader(): Record<string, string> {
   const t = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
