@@ -203,7 +203,8 @@ class Settings(BaseSettings):
     OPENROUTER_PROVIDER: str = ""
     # With a key here, every Claude model ("anthropic/...") is called on Anthropic's own API with
     # its official SDK, not through OpenRouter; other models still go through OpenRouter. Empty =
-    # everything through OpenRouter, as before.
+    # everything through OpenRouter, as before. A value that is not an Anthropic key (a host that
+    # insists on some value gets "unused") counts as empty: see has_anthropic_key.
     ANTHROPIC_API_KEY: str = ""
     # Rating the company against a solicitation (agent/capability_agent.py): an agent per area
     # researches the library (searches, reads whole proposals) and picks the proof. DeepSeek
@@ -320,6 +321,12 @@ class Settings(BaseSettings):
     def llm_model(self, configured: str) -> str:
         """`configured` unless a single self-hosted model overrides everything."""
         return self.LLM_MODEL or configured
+
+    @property
+    def has_anthropic_key(self) -> bool:
+        """Only a real Anthropic key sends Claude models to Anthropic's own API. Anything else
+        (empty, or a placeholder a host demanded) keeps them on OpenRouter."""
+        return self.ANTHROPIC_API_KEY.strip().startswith("sk-ant-")
 
     @property
     def llm_is_self_hosted(self) -> bool:
