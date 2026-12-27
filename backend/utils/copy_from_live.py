@@ -146,48 +146,130 @@ def copy_mongo(source_url: str, source_db: str, only: set[str], limit: int) -> b
     return matched
 
 
-def graph_client(url: str):
-    import redis
+GRAPH_PAGE = 2000   # the source caps a result at 10,000 rows and a query at one second
+GRAPH_WRITE = 500
+MARK = "_copy_id"   # the source's node id, kept on each node only while its edges are drawn
 
-    parts = urlparse(url)
-    return redis.Redis(
-        host=parts.hostname, port=parts.port or 6379, username=unquote(parts.username) if parts.username else None,
-        password=unquote(parts.password) if parts.password else None, socket_timeout=120,
+
+def tick(name: str) -> str:
+    return "`" + name.replace("`", "") + "`"
+
+
+def graph_counts(graph) -> tuple[int, int]:
+    nodes = graph.ro_query("MATCH (n) RETURN count(n)").result_set[0][0]
+    edges = graph.ro_query("MATCH ()-[e]->() RETURN count(e)").result_set[0][0]
+    return nodes, edges
+
+
+def pages(graph, query: str):
+    """Every row of a query whose first column is an id it is ordered by, a page at a time."""
+    last = -1
+    while True:
+        rows = graph.ro_query(query, {"last": last, "page": GRAPH_PAGE}).result_set
+        if not rows:
+            return
+        yield rows
+        last = rows[-1][0]
+
+
+def rebuild_graph(source, destination) -> None:
+    """Draw the source graph again in the destination: nodes, then the edges between them."""
+    labels_seen: set[str] = set()
+    # An embedding is a vector, not a list: it reads back as a list, so the source says which
+    # properties are vectors and they are written as vectors again (the search index needs that).
+    vectors = "[k IN keys({x}) WHERE typeOf({x}[k]) = 'Vectorf32']"
+    nodes = (
+        "MATCH (n) WHERE id(n) > $last "
+        f"RETURN id(n), labels(n), properties(n), {vectors.format(x='n')} ORDER BY id(n) LIMIT $page"
     )
+    for rows in pages(source, nodes):
+        groups: dict[tuple, list] = {}
+        for node_id, labels, props, vector_keys in rows:
+            key = (tuple(labels or ()), tuple(sorted(vector_keys or ())))
+            groups.setdefault(key, []).append({"i": node_id, "p": props or {}})
+        for (labels, vector_keys), items in groups.items():
+            for label in labels:
+                if label not in labels_seen:
+                    labels_seen.add(label)
+                    destination.query(f"CREATE INDEX FOR (n:{tick(label)}) ON (n.{MARK})")
+            shape = "".join(":" + tick(label) for label in labels)
+            as_vectors = "".join(f", n.{tick(k)} = vecf32(r.p.{tick(k)})" for k in vector_keys)
+            for at in range(0, len(items), GRAPH_WRITE):
+                destination.query(
+                    f"UNWIND $rows AS r CREATE (n{shape}) SET n = r.p, n.{MARK} = r.i{as_vectors}",
+                    {"rows": items[at:at + GRAPH_WRITE]},
+                )
+    edges = (
+        "MATCH (a)-[e]->(b) WHERE id(e) > $last "
+        f"RETURN id(e), type(e), properties(e), id(a), labels(a)[0], id(b), labels(b)[0], {vectors.format(x='e')} "
+        "ORDER BY id(e) LIMIT $page"
+    )
+    for rows in pages(source, edges):
+        groups = {}
+        for _, kind, props, a, a_label, b, b_label, vector_keys in rows:
+            key = (kind, a_label, b_label, tuple(sorted(vector_keys or ())))
+            groups.setdefault(key, []).append({"a": a, "b": b, "p": props or {}})
+        for (kind, a_label, b_label, vector_keys), items in groups.items():
+            a_shape = ":" + tick(a_label) if a_label else ""
+            b_shape = ":" + tick(b_label) if b_label else ""
+            as_vectors = "".join(f", e.{tick(k)} = vecf32(r.p.{tick(k)})" for k in vector_keys)
+            for at in range(0, len(items), GRAPH_WRITE):
+                destination.query(
+                    f"UNWIND $rows AS r MATCH (a{a_shape} {{{MARK}: r.a}}), (b{b_shape} {{{MARK}: r.b}}) "
+                    f"CREATE (a)-[e:{tick(kind)}]->(b) SET e = r.p{as_vectors}",
+                    {"rows": items[at:at + GRAPH_WRITE]},
+                )
+    for label in labels_seen:
+        destination.query(f"DROP INDEX FOR (n:{tick(label)}) ON (n.{MARK})")
+    destination.query(f"MATCH (n) WHERE n.{MARK} IS NOT NULL REMOVE n.{MARK}")
 
 
 def copy_graphs(source_url: str) -> bool:
-    """Move each graph as one saved blob (DUMP -> RESTORE). Never replaces a graph already here."""
-    import redis
+    """Copy each graph. A graph already complete here is left alone; one this tool left half
+    drawn (its nodes still carry the marker) is drawn again from the start."""
+    from falkordb import FalkorDB
 
-    source = graph_client(source_url)
-    destination = redis.Redis(
-        host=settings.GRAPH_DATABASE_URL, port=int(settings.GRAPH_DATABASE_PORT),
-        username=settings.GRAPH_DATABASE_USERNAME or None, password=settings.GRAPH_DATABASE_PASSWORD or None,
-        ssl=settings.GRAPH_DATABASE_SSL, socket_timeout=120,
-    )
-    if (source.connection_pool.connection_kwargs.get("host") or "").lower() == settings.GRAPH_DATABASE_URL.lower():
+    parts = urlparse(source_url)
+    if (parts.hostname or "").lower() == settings.GRAPH_DATABASE_URL.lower():
         say("graphs: the source and the destination are the same server, skipped")
         return False
-    names = [n.decode() if isinstance(n, bytes) else n for n in source.execute_command("GRAPH.LIST")]
-    names = sorted(n for n in names if not TEST_GRAPH.search(n))
+    source = FalkorDB(
+        host=parts.hostname, port=parts.port or 6379, username=unquote(parts.username) if parts.username else None,
+        password=unquote(parts.password) if parts.password else None,
+    )
+    destination = FalkorDB(
+        host=settings.GRAPH_DATABASE_URL, port=int(settings.GRAPH_DATABASE_PORT),
+        username=settings.GRAPH_DATABASE_USERNAME or None, password=settings.GRAPH_DATABASE_PASSWORD or None,
+        ssl=settings.GRAPH_DATABASE_SSL,
+    )
+    names = sorted(n for n in source.list_graphs() if not TEST_GRAPH.search(n))
+    here_already = set(destination.list_graphs())
     say(f"copying {len(names)} graphs")
     matched = True
     for name in names:
         try:
-            if destination.exists(name):
-                say(f"graph {name}: already here, left alone")
+            there = graph_counts(source.select_graph(name))
+            target = destination.select_graph(name)
+            if name in here_already:
+                if graph_counts(target) == there:
+                    say(f"graph {name}: already here ({there[0]:,} nodes, {there[1]:,} edges)")
+                    continue
+                half = target.ro_query(f"MATCH (n) WHERE n.{MARK} IS NOT NULL RETURN count(n)").result_set[0][0]
+                if not half:
+                    say(f"graph {name}: a different graph of this name is already here, left alone")
+                    matched = False
+                    continue
+                target.delete()
+                target = destination.select_graph(name)
+            if there == (0, 0):
+                say(f"graph {name}: empty at the source, nothing to copy")
                 continue
-            blob = source.dump(name)
-            if blob is None:
-                continue
-            destination.restore(name, 0, blob)
-            count = "MATCH (n) RETURN count(n)"
-            there = source.execute_command("GRAPH.RO_QUERY", name, count)[1][0][0]
-            here = destination.execute_command("GRAPH.RO_QUERY", name, count)[1][0][0]
+            rebuild_graph(source.select_graph(name), target)
+            here = graph_counts(target)
             ok = here == there
             matched = matched and ok
-            say(f"graph {name}: {here:,} nodes here, {there:,} at the source{'' if ok else '  <-- DOES NOT MATCH'}")
+            say(f"graph {name}: {here[0]:,} nodes and {here[1]:,} edges here, {there[0]:,} and {there[1]:,} at the source"
+                f"{'' if ok else '  <-- DOES NOT MATCH'}")
         except Exception as error:  # noqa: BLE001
             say(f"graph {name}: FAILED ({type(error).__name__}: {str(error)[:200]})")
             matched = False
