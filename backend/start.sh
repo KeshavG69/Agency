@@ -6,6 +6,8 @@
 #   SERVICE_ROLE=worker       -> Celery worker only
 #   SERVICE_ROLE=beat         -> Celery beat (scheduler) only — run exactly ONE
 #   SERVICE_ROLE=worker-beat  -> worker + beat in one container
+#   SERVICE_ROLE=web-worker   -> API + worker, NO scheduler: the site and its buttons work, but
+#                                nothing runs on a timetable (another deployment owns the schedule)
 #   SERVICE_ROLE=all (default)-> API + worker + beat in one container
 set -e
 
@@ -66,6 +68,7 @@ case "$ROLE" in
   worker)      exec $WORKER ;;
   beat)        exec $BEAT ;;
   worker-beat) supervise "$WORKER" "$BEAT" ;;
+  web-worker)  supervise "$WORKER" "$WEB" ;;
   all)         supervise "$WORKER" "$BEAT" "$WEB" ;;
-  *) echo "Unknown SERVICE_ROLE='${ROLE}' (use web|worker|beat|worker-beat|all)"; exit 1 ;;
+  *) echo "Unknown SERVICE_ROLE='${ROLE}' (use web|worker|beat|worker-beat|web-worker|all)"; exit 1 ;;
 esac
