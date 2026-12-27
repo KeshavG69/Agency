@@ -1,8 +1,9 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
-// Collecct's backend base (baked at build from NEXT_PUBLIC_API_BASE). Callers include the
-// full `/api/...` path, so there is no `/api` suffix here.
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+import { API_BASE } from './base';
+
+// Collecct's backend base (see ./base). Callers include the full `/api/...` path, so there is no
+// `/api` suffix here.
 
 // Create axios instance
 export const apiClient = axios.create({
