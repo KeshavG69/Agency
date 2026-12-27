@@ -1,11 +1,16 @@
-"""Per-organization workflow settings: contract vehicles, the SAM.gov feed, and the task flow.
+"""Per-organization workflow settings: contract vehicles, the SAM.gov feed, the weekly scan for
+contracts about to end, and the task flow.
 
 Not every customer bids the same way. A DoD capture shop pursues month-long solicitations it
 finds on SAM.gov and calls the customer before it writes; a GSA schedule holder answers eBuy
-RFQs (never on SAM.gov, so uploaded by hand) inside a week or two, with no call. These three
+RFQs (never on SAM.gov, so uploaded by hand) inside a week or two, with no call. These
 settings let one product serve both. All are admin-edited in Organisation settings, stored
 under the org document's `settings`, and DEFAULT TO TODAY'S BEHAVIOUR, so an org that never
 touches them sees no change.
+
+The one that defaults OFF is `upcoming_weekly`: the Monday scan for contracts about to end
+spends AI credit on every company it covers, so a company gets it only when its admin turns it
+on. "Scan now" on the Upcoming page is a person asking, and runs either way.
 """
 from __future__ import annotations
 
@@ -22,9 +27,10 @@ SUGGESTED_VEHICLES = (
 
 
 def org_settings(organization_id: str) -> dict:
-    """The three settings for one org, with defaults filled in."""
+    """The settings for one org, with defaults filled in."""
     s = ((_org(organization_id) or {}).get("settings") or {})
     feed = s.get("sam_feed") or {}
+    weekly = s.get("upcoming_weekly") or {}
     flow = s.get("task_flow")
     return {
         "contract_vehicles": list(s.get("contract_vehicles") or []),
@@ -32,6 +38,8 @@ def org_settings(organization_id: str) -> dict:
             "enabled": feed.get("enabled", True),
             "agencies": list(feed.get("agencies") or []),
         },
+        # Only a saved True turns the Monday scan on: unset, None or anything else is off.
+        "upcoming_weekly": {"enabled": weekly.get("enabled") is True},
         "task_flow": flow if flow in TASK_FLOWS else "capture",
         "download_allowed": list(s.get("download_allowed") or []),
     }

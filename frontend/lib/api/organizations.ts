@@ -40,6 +40,8 @@ export type TaskFlow = "capture" | "gsa_quote";
 export interface OrgWorkflow {
   contract_vehicles: string[];
   sam_feed: { enabled: boolean; agencies: string[] };
+  /** The Monday scan for contracts about to end. Off until an admin turns it on. */
+  upcoming_weekly: { enabled: boolean };
   task_flow: TaskFlow;
   download_allowed: string[];
   suggested_vehicles: string[];
@@ -66,6 +68,7 @@ export const organizationsApi = {
       keywords?: string;
       contract_vehicles?: string[];
       sam_feed?: { enabled?: boolean; agencies?: string[] };
+      upcoming_weekly?: { enabled?: boolean };
       task_flow?: TaskFlow;
       download_allowed?: string[];
     }

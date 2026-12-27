@@ -135,7 +135,7 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
     from utils import bid_files
     from utils.docx_writer import estimate_pages, front_matter, render
     from utils.fit_pass import fit_document
-    from utils.rewrite_pass import rewrite_document  # noqa: F401 — reword pass is off for now
+    from utils.rewrite_pass import rewrite_document
     from agent.standards_reviewer import review_standards
     from agent.voice_profile import check_voice
 
@@ -226,11 +226,12 @@ def write_item_task(self, opportunity_id: str, organization_id: str, item_id: st
         # markers are gone, the facts are in) and before the number check, which so also covers
         # the new wording.
         beat()
-        # OFF since 2026-12-10: Gemma (a much weaker writer than Sonnet) flattened the draft's
-        # prose ("basic writing", Parth). Hidden characters and metadata are still stripped at
-        # every outbound gate (utils/scrub.py). Uncomment to turn the reword back on.
-        # gaps += rewrite_document(doc, voice)
-        # say("step", "Reworded the text so it reads like your team wrote it")
+        # Back on since 2026-12-28 with Mistral 5 Flash (settings.REWRITE_MODEL). It was off from
+        # 2026-12-10 because Gemma, a much weaker writer than Sonnet, flattened the draft's prose
+        # ("basic writing", Parth). Hidden characters and metadata are stripped separately, at
+        # every outbound gate (utils/scrub.py).
+        gaps += rewrite_document(doc, voice)
+        say("step", "Reworded the text so it reads like your team wrote it")
         if voice:
             off = check_voice(doc, voice)
             gaps += off
@@ -642,7 +643,7 @@ def edit_paragraph_task(self, opportunity_id: str, organization_id: str, item_id
     from utils.doc_blocks import BlockChanged, neighbours, replace_paragraph
     from utils.docx_writer import estimate_pages, front_matter
     from utils.office_props import clean
-    from utils.rewrite_pass import rewrite_document  # noqa: F401 — reword pass is off for now
+    from utils.rewrite_pass import rewrite_document
 
     store = get_requirements_store()
     row = store.get(organization_id, opportunity_id) or {}
@@ -682,7 +683,7 @@ def edit_paragraph_task(self, opportunity_id: str, organization_id: str, item_id
         say("step", "Checked the new paragraph's company facts against their source files"
                     + (f": {len(gaps)} to look at" if gaps else ": all backed"))
         beat()
-        # gaps += rewrite_document(mini, voice)  # OFF since 2026-12-10, see the full write above
+        gaps += rewrite_document(mini, voice)
         gaps += _identity_check(mini.sections[0].paragraphs[0] if mini.sections[0].paragraphs else "", card)
         unverified = unverified_numbers(mini, organization_id, f"{source}\n{notes}")
         if unverified:

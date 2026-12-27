@@ -3,7 +3,8 @@
 Why: the writer (WRITER_MODEL, a Claude model) watermarks its text. That mark isn't in the
 characters (utils/scrub.py handles those) but in which words were picked, so the only way to clear it
 is to have a model that adds no mark pick the words again. A watermark is added by whoever runs the
-model, so the rewording runs on Gemma 4 with the hosts pinned (settings.REWRITE_*), or on the lab box.
+model, so the rewording runs on a second model with the host pinned (settings.REWRITE_*: Mistral
+5 Flash today), or on the lab box.
 
 What changes: only the writer's own prose (paragraphs, bullets, the narrative inside past
 performance and resumes, assumptions). Titles, headings, tables, the solicitation's own words,
@@ -235,6 +236,7 @@ def _call(passages: list[str], harder: bool, voice: str = "") -> list[str] | Non
         "temperature": 0.8,
         "max_tokens": max(2000, int(words * 2.5)),
     }
+    effort = (settings.REWRITE_REASONING or "off").strip().lower()
     if settings.REWRITE_BASE_URL:  # the lab box (llama.cpp): no thinking, it only burns budget
         body["chat_template_kwargs"] = {"enable_thinking": False}
     else:
@@ -244,7 +246,13 @@ def _call(passages: list[str], harder: bool, voice: str = "") -> list[str] | Non
         quants = [q.strip() for q in settings.REWRITE_QUANTIZATIONS.split(",") if q.strip()]
         body["provider"] = {"order": _allowed(), "only": _allowed(), "allow_fallbacks": False,
                             "data_collection": "deny", "quantizations": quants}
-        body["reasoning"] = {"enabled": False}
+        if effort in ("", "off", "none", "false"):
+            body["reasoning"] = {"enabled": False}
+        else:
+            # A model that must think: lowest effort, and room for the thought so it doesn't
+            # eat the answer's budget.
+            body["reasoning"] = {"effort": effort}
+            body["max_tokens"] += 6000
     resp = httpx.post(f"{base}/chat/completions", json=body, timeout=300,
                       headers={"Authorization": f"Bearer {key}"})
     resp.raise_for_status()
