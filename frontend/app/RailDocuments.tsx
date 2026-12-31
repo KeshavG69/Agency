@@ -11,7 +11,18 @@ import { RailCard } from "./RecordLayout";
  * Word, Excel or PowerPoint online, and saves back to the same place.
  */
 const ORDER = ["Solicitation", "Capture Docs", "Resources", "Subcontractors", "Response", "PPQs"];
-const SHOWN = 4; // files per folder before "and N more"
+const SHOWN = 8; // files per folder before "and N more"
+
+/** What kind of file it is, said in the three letters people already know. */
+function kind(name: string, folder: boolean): { tag: string; cls: string } {
+  if (folder) return { tag: "DIR", cls: "dir" };
+  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  if (["doc", "docx"].includes(ext)) return { tag: "DOC", cls: "doc" };
+  if (["xls", "xlsx", "csv"].includes(ext)) return { tag: "XLS", cls: "xls" };
+  if (["ppt", "pptx"].includes(ext)) return { tag: "PPT", cls: "ppt" };
+  if (ext === "pdf") return { tag: "PDF", cls: "pdf" };
+  return { tag: (ext || "file").slice(0, 3).toUpperCase(), cls: "" };
+}
 
 export default function RailDocuments({ opp, onAll }: { opp: Opportunity; onAll: () => void }) {
   // Asked of the server, not read off the bid in hand: a folder made a moment ago (by adding a
@@ -48,16 +59,26 @@ export default function RailDocuments({ opp, onAll }: { opp: Opportunity; onAll:
         <div className="rdocs">
           {names.map((n) => (
             <div key={n} className="rdocs-group">
-              <div className="rdocs-folder">{n}</div>
-              {by[n].slice(0, SHOWN).map((f, i) =>
-                f.url ? (
+              <div className="rdocs-folder">
+                {n}
+                <span className="rdocs-n">{by[n].length}</span>
+              </div>
+              {by[n].slice(0, SHOWN).map((f, i) => {
+                const k = kind(f.name, f.folder);
+                const inner = (
+                  <>
+                    <span className={`rdocs-kind ${k.cls}`} aria-hidden="true">{k.tag}</span>
+                    <span className="rdocs-name">{f.name}</span>
+                  </>
+                );
+                return f.url ? (
                   <a key={i} className="rdocs-file" href={f.url} target="_blank" rel="noreferrer" title={f.name}>
-                    {f.folder ? `${f.name} /` : f.name}
+                    {inner}
                   </a>
                 ) : (
-                  <span key={i} className="rdocs-file">{f.name}</span>
-                ),
-              )}
+                  <span key={i} className="rdocs-file" title={f.name}>{inner}</span>
+                );
+              })}
               {by[n].length > SHOWN && (
                 <button type="button" className="rdocs-more" onClick={onAll}>
                   and {by[n].length - SHOWN} more

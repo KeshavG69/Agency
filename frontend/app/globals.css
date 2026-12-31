@@ -1682,3 +1682,168 @@ a.rdocs-file:hover { text-decoration: underline; }
 }
 .subc-known { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
 .subc-uei { max-width: 220px; text-transform: uppercase; }
+
+/* ── The bid page, quieter (2026-12-31) ─────────────────────────────────────────────
+   Fewer lines, clearer levels, controls that answer a press. Same palette, same green.
+   Three levels only: the section on the left, the view as a segmented control, the content. */
+
+/* The views inside a section: one segmented control instead of underlined text tabs. */
+.record .sub-nav {
+  display: inline-flex; gap: 2px; max-width: 100%; margin: -4px 0 24px; padding: 3px;
+  border: 0; border-radius: 10px; background: var(--muted-surface);
+  overflow-x: auto; scrollbar-width: none;
+}
+.record .sub-nav::-webkit-scrollbar { display: none; }
+.record .sub-nav button {
+  flex-shrink: 0; padding: 6px 14px; border-radius: 7px; font-size: 13.5px; font-weight: 500;
+  color: var(--muted-foreground); white-space: nowrap;
+  transition: background-color 160ms ease-out, color 160ms ease-out, box-shadow 160ms ease-out, transform 100ms ease-out;
+}
+.record .sub-nav button:hover { color: var(--foreground); }
+.record .sub-nav button.on { color: var(--foreground); font-weight: 600; background: var(--card); box-shadow: var(--shadow-sm); }
+.record .sub-nav button.on::after { content: none; }
+.record .sub-nav button:active { transform: scale(0.97); }
+.record .sub-nav button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 7px; }
+
+/* The pipeline's groups read as the first choice on the page: a segmented control too. */
+.pipe-groups { gap: 2px; padding: 12px 16px; }
+.pipe-group { padding: 7px 14px; border-radius: 8px; font-weight: 500; }
+.pipe-group.on { background: var(--card); border-color: var(--border); box-shadow: var(--shadow-sm); }
+.pipe-group .c {
+  min-width: 20px; padding: 1px 6px; border-radius: 999px; text-align: center; font-variant-numeric: tabular-nums;
+  background: var(--muted-surface); color: var(--muted-foreground);
+}
+.pipe-group.on .c { background: color-mix(in srgb, var(--bid-ink) 14%, transparent); color: var(--bid-ink); }
+
+/* The title block: a little more air, a balanced wrap, the phase as a calm tag. */
+.record-head h1 { text-wrap: balance; }
+.phase-pill { padding: 4px 11px; font-size: 12px; font-weight: 600; transform: translateY(-2px); }
+.record .dh-sub { color: var(--muted-foreground); }
+
+/* The step the bid is on gets a soft halo, so the eye lands there first. */
+.bid-steps .bs.now .bs-mark { box-shadow: inset 0 0 0 4px var(--background), inset 0 0 0 9px var(--ink), 0 0 0 4px color-mix(in srgb, var(--foreground) 10%, transparent); }
+
+/* The content card and the side cards sit on the page by shadow more than by line. */
+.record .record-main { border-color: color-mix(in srgb, var(--border) 70%, transparent); box-shadow: var(--shadow-2xs); }
+.record .rail-card { border-color: color-mix(in srgb, var(--border) 70%, transparent); padding: 16px 18px; }
+.record .rc-title { font-size: 13px; font-weight: 600; color: var(--foreground); margin-bottom: 12px; }
+.record .rc-row { padding-block: 7px; }
+.record .rc-k { color: var(--muted-foreground); }
+.record .rc-v { font-variant-numeric: tabular-nums; }
+
+/* Choices in the side cards: big enough to press, and they answer the press. */
+.record .rc-actions { gap: 6px; }
+.record .dt-btn { min-height: 28px; padding: 5px 13px; font-size: 12.5px; transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out; }
+.record .dt-btn:active:not(:disabled) { transform: scale(0.97); }
+
+/* Facts as a grouped list: hairlines only, and no grey hole when the count is odd. */
+.record .kv-grid { border-radius: var(--radius-card); border-color: color-mix(in srgb, var(--border) 80%, transparent); background: color-mix(in srgb, var(--border) 80%, transparent); }
+.record .kv { padding: 14px 18px; }
+.record .kv:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.record .kv .v { font-variant-numeric: tabular-nums; }
+.record .sec-title { margin: 28px 0 12px; letter-spacing: -0.005em; }
+
+/* The main action stays put at the bottom, on a light material instead of a hard bar. */
+.record .detail-foot {
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px);
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--border) 70%, transparent);
+}
+.record .detail-foot .btn { border-radius: var(--radius); }
+
+@media (prefers-reduced-motion: reduce) {
+  .record .sub-nav button, .record .dt-btn { transition: none; }
+  .record .sub-nav button:active, .record .dt-btn:active:not(:disabled) { transform: none; }
+}
+.record .sub-nav + .sec-title { margin-top: 0; }
+/* On a phone the groups are one row you swipe, not three rows that push the bids down. */
+@media (max-width: 640px) {
+  .pipe-groups { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 12px; }
+  .pipe-groups::-webkit-scrollbar { display: none; }
+  .pipe-group { flex-shrink: 0; }
+}
+
+/* ── The bid page as columns (2026-12-31) ───────────────────────────────────────────
+   Side buttons on the left, the box they open in the middle, the bid's documents on the
+   right. Three levels and no more: the pipeline, the bid, the view. */
+.record-grid { grid-template-columns: 216px minmax(0, 1fr) 340px; }
+.record-grid.no-rail { grid-template-columns: 216px minmax(0, 1fr); }
+.rn-head {
+  padding: 14px 12px 5px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+}
+.rn-head:first-child { padding-top: 2px; }
+.record-nav .rn-item { padding: 7px 12px; font-size: 13.5px; }
+
+/* The bid's standing, on the Summary: three small cards in a row. */
+.bid-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 4px; }
+.bid-status .rail-card { box-shadow: none; background: var(--background); border-color: transparent; padding: 14px 16px; }
+.record .dh-due { font-variant-numeric: tabular-nums; }
+.record .dh-due.warn { color: var(--watch); font-weight: 600; }
+.record .dh-due.danger { color: var(--danger); font-weight: 600; }
+
+/* The documents own the right column: folders as groups, a file as one row you can open. */
+.record-rail > .rail-card:only-child { flex: 1; min-height: 0; }
+.rdocs { gap: 16px; }
+.rdocs-group { gap: 1px; }
+.rdocs-folder { display: flex; align-items: center; gap: 7px; padding: 0 0 5px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.rdocs-n { font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.rdocs-file {
+  display: flex; align-items: center; gap: 9px; margin: 0 -8px; padding: 6px 8px; border-radius: 7px;
+  font-size: 13px; overflow: visible; white-space: normal;
+  transition: background-color 120ms ease-out, transform 100ms ease-out;
+}
+a.rdocs-file:hover { background: var(--muted-surface); text-decoration: none; }
+a.rdocs-file:active { transform: scale(0.985); }
+a.rdocs-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.rdocs-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rdocs-kind {
+  flex-shrink: 0; width: 30px; padding: 2px 0; border-radius: 4px; text-align: center;
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--muted-foreground); background: var(--muted-surface);
+}
+.rdocs-kind.doc { color: #1d4ed8; background: color-mix(in srgb, #2563eb 12%, transparent); }
+.rdocs-kind.xls { color: var(--bid-ink); background: color-mix(in srgb, var(--bid-ink) 13%, transparent); }
+.rdocs-kind.ppt { color: #b45309; background: color-mix(in srgb, #b45309 13%, transparent); }
+.rdocs-kind.pdf { color: var(--danger); background: color-mix(in srgb, var(--danger) 11%, transparent); }
+.dark .rdocs-kind.doc { color: #93b4ff; }
+.dark .rdocs-kind.ppt { color: #e6a45c; }
+
+/* Folded (the half-width sheet, a phone): the side buttons are one strip, no headings. */
+@container record (max-width: 900px) {
+  .rn-head { display: none; }
+  .record-nav .rn-item { padding: 8px 12px; }
+}
+
+/* Someone who asked for less transparency or more contrast gets a solid bar. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .record .detail-foot { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 -1px 0 var(--border); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rdocs-file { transition: none; }
+  a.rdocs-file:active { transform: none; }
+}
+/* The standing is one quiet card of rows (Decision, Outcome, Members), not three boxes. */
+.bid-status { display: flex; flex-direction: column; gap: 0; padding: 2px 18px; border-radius: var(--radius-card); background: var(--background); }
+.bid-status .rail-card {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr); column-gap: 14px; align-items: center;
+  padding: 11px 0; border: 0; border-radius: 0; background: none;
+}
+.bid-status .rail-card + .rail-card { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.bid-status .rc-title { margin: 0; font-weight: 500; color: var(--muted-foreground); }
+.bid-status .rail-card > :not(.rc-title) { grid-column: 2; }
+.bid-status .rc-note { margin-top: 6px; }
+.record-nav { overflow-y: auto; scrollbar-width: thin; }
+.rn-head { padding-top: 12px; }
+.record-nav .rn-item { padding-block: 6px; }
+/* Folded, the bid's documents come after the view you opened, not before it. */
+@container record (max-width: 900px) {
+  .record:has(.bid-steps) .record-rail { order: 3; border-bottom: 0; }
+}
+/* Documents picked while adding a subcontractor. */
+.subc-up-note { margin: 2px 0 8px; font-weight: 400; }
+.subc-up-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.subc-up-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 7px; background: var(--muted-surface); font-size: 13px; font-weight: 400; }
+.subc-up-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The priority as a word: smaller than the old two-digit figure, same weight. */
+.verdict-card .vp.word { font-family: inherit; font-size: 20px; letter-spacing: -0.01em; line-height: 1.2; white-space: nowrap; }

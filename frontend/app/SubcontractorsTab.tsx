@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addSubcontractor,
@@ -12,6 +12,7 @@ import {
   type SubRole,
   type Subcontractor,
   type SubcontractorInput,
+  uploadSubcontractorDocs,
 } from "@/lib/data";
 import { bidPackageQuery, queryKeys, subcontractorFilesQuery, subcontractorsQuery } from "@/lib/queries";
 import { useToastStore } from "@/lib/stores/toastStore";
@@ -54,6 +55,9 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
   // "new" while the add form is open, a subcontractor's id while it is being changed.
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<Form>(blank);
+  // Their documents, picked while adding them: uploaded right after the company is saved.
+  const [files, setFiles] = useState<File[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
 
   const team = useTeam(opp);
   const solo = useAnswerSolo(opp);
@@ -68,9 +72,25 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
   const refresh = () => qc.invalidateQueries({ queryKey: queryKeys.subcontractors(opp.id) });
 
   const save = useMutation({
-    mutationFn: () => (editing === "new" ? addSubcontractor(opp.id, toInput(form)) : editSubcontractor(opp.id, editing!, toInput(form))),
-    onSuccess: (s) => {
-      toast(editing === "new" ? `${s.name} added to this bid.` : "Saved.");
+    mutationFn: async () => {
+      if (editing !== "new") return { sub: await editSubcontractor(opp.id, editing!, toInput(form)), note: "Saved." };
+      const sub = await addSubcontractor(opp.id, toInput(form));
+      if (!files.length) return { sub, note: `${sub.name} added to this bid.` };
+      // The company is saved either way; a failed upload is said, and can be tried again on its tab.
+      try {
+        const r = await uploadSubcontractorDocs(opp.id, sub.id, files);
+        const kept = r.saved.length;
+        return { sub, note: r.refused.length
+          ? `${sub.name} added. ${kept} of ${files.length} documents were saved; the rest could not be.`
+          : `${sub.name} added with ${kept} ${kept === 1 ? "document" : "documents"}. Collecct is reading them now.` };
+      } catch (e) {
+        const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+        return { sub, note: `${sub.name} added, but the documents were not saved. ${typeof detail === "string" ? detail : "Upload them again from its tab."}` };
+      }
+    },
+    onSuccess: ({ sub: s, note }) => {
+      toast(note);
+      setFiles([]);
       setPicked(s.id);
       setEditing(null);
       refresh();
@@ -95,6 +115,7 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
 
   const open = (id: string | null) => {
     setForm(id ? toForm(list.find((s) => s.id === id)!) : blank());
+    setFiles([]);
     setEditing(id ?? "new");
   };
 
@@ -189,9 +210,39 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
             <textarea className="soln-input" rows={2} value={form.notes} maxLength={4000}
               onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </label>
+          {editing === "new" && (
+            <div className="req-field soln-field">
+              Their documents
+              <p className="req-muted subc-up-note">
+                Capability statement, past performance, resumes, certificates. Collecct saves them in this
+                subcontractor&rsquo;s folder and reads them, so the writers can use what is in them.
+              </p>
+              <input ref={picker} type="file" multiple hidden
+                accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md"
+                onChange={(e) => {
+                  const more = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  setFiles((old) => [...old, ...more.filter((f) => !old.some((o) => o.name === f.name && o.size === f.size))].slice(0, 20));
+                }} />
+              {files.length > 0 && (
+                <ul className="subc-up-list">
+                  {files.map((f, i) => (
+                    <li key={`${f.name}-${f.size}`}>
+                      <span className="subc-up-name">{f.name}</span>
+                      <button type="button" className="mini-btn" aria-label={`Remove ${f.name}`}
+                        onClick={() => setFiles(files.filter((_, j) => j !== i))}>Remove</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button type="button" className="mini-btn soln-add" onClick={() => picker.current?.click()}>
+                {files.length ? "Choose more files" : "Choose files"}
+              </button>
+            </div>
+          )}
           <div className="req-head-actions">
             <button type="submit" className="btn primary" disabled={save.isPending || !form.name.trim()}>
-              {save.isPending ? "Saving…" : editing === "new" ? "Add to this bid" : "Save changes"}
+              {save.isPending ? (files.length ? "Saving and uploading…" : "Saving…") : editing === "new" ? "Add to this bid" : "Save changes"}
             </button>
             <button type="button" className="btn" onClick={() => setEditing(null)}>Cancel</button>
           </div>

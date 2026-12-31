@@ -139,7 +139,9 @@ def _verdict_line(opp: dict) -> str:
     record to know why this is in front of them."""
     bits = []
     if opp.get("priority_score") is not None:
-        bits.append(f"P{opp['priority_score']}")
+        p = opp["priority_score"]
+        # A word, as the screens say it (frontend lib/priority.ts): the same cut-offs as the Analyst's bands.
+        bits.append(("high" if p >= 80 else "medium" if p >= 55 else "low" if p >= 35 else "very low") + " priority")
     if opp.get("risk_level"):
         bits.append(f"{opp['risk_level'].lower()} risk")
     blockers = [f for f in (opp.get("risk_factors") or []) if f.get("severity") == "blocker"]
