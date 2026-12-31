@@ -278,7 +278,8 @@ export function bidPackageQuery(id: string) {
     queryKey: queryKeys.bidPackage(id),
     queryFn: () => fetchBidPackage(id),
     staleTime: 15_000,
-    refetchInterval: (q) => (q.state.data?.status === "building" ? 5000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.status === "building" || q.state.data?.plan_status === "building" ? 5000 : false,
   });
 }
 

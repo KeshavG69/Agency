@@ -59,6 +59,71 @@ def to_write(items: list[dict], written: dict, plan_hash: str, fresh: bool, done
             or not any(f.get("generated") for f in i.get("files") or [])]
 
 
+def settle_plan(organization_id: str, opportunity_id: str, opp: dict, source: str,
+                employee_email: str | None, prev: dict, fresh: bool, stage, timings: dict):
+    """The rounds as read and the one plan every document is written from: the stored ones when
+    they still stand, else read and settled now and saved. Returns (bid, plan, proof, kept).
+
+    The build and the Solution tab's "Build the solution" both come through here, so a plan
+    settled early is saved exactly as a build would save it and the build that follows keeps it
+    instead of paying for a second one."""
+    from agent.master_plan import MasterPlan, build_master_plan, plan_text
+    from agent.phase_plan import read_phases
+
+    pkg = get_package_store()
+    source_hash = _hash(source)
+    if plan_kept(prev, source_hash, fresh):
+        stage("Using the plan already settled for this bid")
+        return prev["bid"], MasterPlan(**prev["plan"]), {"dropped": prev.get("plan_dropped") or []}, True
+
+    stage("Reading every round of the solicitation")
+    t = time.time()
+    bid = read_phases(opp.get("title") or "this solicitation", source).model_dump()
+    timings["read_the_rounds"] = round(time.time() - t)
+
+    stage("Settling one plan for the whole bid")
+    t = time.time()
+    plan, proof = build_master_plan(organization_id, {**opp, "id": opportunity_id}, bid, source, employee_email)
+    timings["master_plan"] = round(time.time() - t)
+    pkg.set(organization_id, opportunity_id, {
+        "bid": bid, "plan": plan.model_dump(), "plan_text": plan_text(plan),
+        "plan_dropped": proof["dropped"], "source_hash": source_hash, "written_from": {},
+        # A new plan is nobody's edit yet.
+        "plan_edited_at": None, "plan_edited_by": None, "plan_built_at": datetime.now(timezone.utc)})
+    return bid, plan, proof, False
+
+
+@celery_app.task(bind=True, name="package.plan", max_retries=0)
+def plan_package_task(self, opportunity_id: str, organization_id: str,
+                      employee_email: str | None = None, fresh: bool = False) -> dict:
+    """Settle the bid's solution on its own, before any document is written (the Solution tab)."""
+    from utils.ai_errors import credit_sentence
+
+    pkg, req, crm = get_package_store(), get_requirements_store(), get_crm_store()
+    opp = crm.get_opportunity(opportunity_id, organization_id)
+    if opp is None:
+        pkg.plan_done(organization_id, opportunity_id, "This bid could not be found.")
+        return {"opportunity_id": opportunity_id, "skipped": "not found"}
+    try:
+        source = req.source_text(organization_id, opportunity_id)
+        if not source.strip():
+            pkg.plan_done(organization_id, opportunity_id,
+                          "Open the Requirements tab first, so Collecct can read the solicitation.")
+            return {"opportunity_id": opportunity_id, "status": "failed"}
+        prev = pkg.get(organization_id, opportunity_id, full=True) or {}
+        timings: dict[str, int] = {}
+        settle_plan(organization_id, opportunity_id, opp, source, employee_email, prev, fresh,
+                    lambda text: pkg.plan_stage(organization_id, opportunity_id, text), timings)
+        pkg.plan_done(organization_id, opportunity_id)
+        return {"opportunity_id": opportunity_id, "status": "ready", **timings}
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Solution plan failed for %s", opportunity_id)
+        # Plain text only: this message is shown in the browser. The raw error is logged above.
+        pkg.plan_done(organization_id, opportunity_id,
+                      credit_sentence(exc) or "Couldn't build the solution this time. Try again in a few minutes.")
+        return {"opportunity_id": opportunity_id, "status": "failed"}
+
+
 def queue_build(opportunity_id: str, organization_id: str, employee_email: str | None = None,
                 fresh: bool = False) -> None:
     get_package_store().mark_building(organization_id, opportunity_id, "Queued")
@@ -69,8 +134,7 @@ def queue_build(opportunity_id: str, organization_id: str, employee_email: str |
 def build_package_task(self, opportunity_id: str, organization_id: str,
                        employee_email: str | None = None, fresh: bool = False) -> dict:
     from agent.bid_package import _jobs
-    from agent.master_plan import MasterPlan, build_master_plan, plan_text, proven_facts
-    from agent.phase_plan import read_phases
+    from agent.master_plan import plan_text, proven_facts
     from agent.proposal_grader import check_consistency, grade_phase, library_texts
     from app.settings import settings
     from tasks.proposal_tasks import FAILED, QUEUED, WRITTEN, _current_file, _now, write_item_task
@@ -97,24 +161,9 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             return {"opportunity_id": opportunity_id, "status": "failed"}
 
         prev = pkg.get(organization_id, opportunity_id, full=True) or {}
-        source_hash = _hash(source)
-        if plan_kept(prev, source_hash, fresh):
-            stage("Using the plan already settled for this bid")
-            bid, plan, proof = prev["bid"], MasterPlan(**prev["plan"]), {"dropped": prev.get("plan_dropped") or []}
-        else:
-            stage("Reading every round of the solicitation")
-            t = time.time()
-            bid = read_phases(opp.get("title") or "this solicitation", source).model_dump()
-            timings["read_the_rounds"] = round(time.time() - t)
-
-            stage("Settling one plan for the whole bid")
-            t = time.time()
-            opp_id = {**opp, "id": opportunity_id}
-            plan, proof = build_master_plan(organization_id, opp_id, bid, source, employee_email)
-            timings["master_plan"] = round(time.time() - t)
-            pkg.set(organization_id, opportunity_id, {
-                "bid": bid, "plan": plan.model_dump(), "plan_text": plan_text(plan),
-                "plan_dropped": proof["dropped"], "source_hash": source_hash, "written_from": {}})
+        bid, plan, proof, kept = settle_plan(organization_id, opportunity_id, opp, source, employee_email,
+                                             prev, fresh, stage, timings)
+        if not kept:
             prev = {}
         plan_hash = _hash(plan_text(plan))
 

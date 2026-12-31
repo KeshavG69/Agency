@@ -51,7 +51,8 @@ class PackageStore:
         clicks that land together start one build and not two."""
         try:
             r = self.rows.update_one(
-                {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING}},
+                {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING},
+                 "plan_status": {"$ne": BUILDING}},
                 {"$set": {"status": BUILDING, "stage": stage, "error": None, "stage_at": _now(),
                           "updated_at": _now()},
                  "$setOnInsert": {"created_at": _now()}},
@@ -60,6 +61,44 @@ class PackageStore:
         except DuplicateKeyError:  # a row exists and is already building
             return False
         return bool(r.modified_count or r.upserted_id)
+
+    # ---- the solution on its own (the Solution tab) ---------------------------------------
+    # The plan has its own status, apart from the package's: settling a plan is a few minutes
+    # and writes no document, so it must never show as "writing every document", and a plan run
+    # that fails must not mark a finished package as failed.
+
+    def claim_plan(self, organization_id: str, opportunity_id: str, stage: str) -> bool:
+        """Mark the plan as being settled, only if neither a plan run nor a build has the bid."""
+        try:
+            r = self.rows.update_one(
+                {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING},
+                 "plan_status": {"$ne": BUILDING}},
+                {"$set": {"plan_status": BUILDING, "plan_stage": stage, "plan_error": None,
+                          "plan_stage_at": _now(), "updated_at": _now()},
+                 "$setOnInsert": {"created_at": _now()}},
+                upsert=True,
+            )
+        except DuplicateKeyError:  # a row exists and something is already running on it
+            return False
+        return bool(r.modified_count or r.upserted_id)
+
+    def plan_stage(self, organization_id: str, opportunity_id: str, stage: str) -> None:
+        self.set(organization_id, opportunity_id, {"plan_stage": stage, "plan_stage_at": _now()})
+
+    def plan_done(self, organization_id: str, opportunity_id: str, error: str | None = None) -> None:
+        self.set(organization_id, opportunity_id, {
+            "plan_status": FAILED if error else READY, "plan_stage": None,
+            "plan_error": error[:500] if error else None})
+
+    def edit_plan(self, organization_id: str, opportunity_id: str, fields: dict) -> bool:
+        """Save a person's changes to the plan, unless something is running on the bid: a build
+        reads the plan as it starts, so a change landing mid-build would be half used."""
+        r = self.rows.update_one(
+            {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING},
+             "plan_status": {"$ne": BUILDING}, "plan": {"$exists": True}},
+            {"$set": {**fields, "updated_at": _now()}},
+        )
+        return bool(r.matched_count)
 
     def stage(self, organization_id: str, opportunity_id: str, stage: str) -> None:
         self.set(organization_id, opportunity_id, {"stage": stage, "stage_at": _now()})

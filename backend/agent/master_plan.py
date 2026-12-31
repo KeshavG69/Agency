@@ -282,6 +282,107 @@ def build_master_plan(organization_id: str, opp: dict, bid: dict, source_text: s
     return plan, report
 
 
+# ---- a person's changes to a settled plan (the Solution tab) ---------------------------------
+# The browser sends the plan back with its changes. Nothing it says about proof is believed: a
+# row keeps the `source` and `verified` the server gave it (matched by `_i`, its place in the
+# stored plan), and a row the person added carries none. What a person may change is wording,
+# and which rows stay. What they may not do is make an unproven thing read as proven.
+
+def _t(value, limit: int = 4000) -> str:
+    return str(value if value is not None else "").strip()[:limit]
+
+
+def _lines(value, cap: int = 60) -> list[str]:
+    return [s for s in (_t(v, 1500) for v in (value if isinstance(value, list) else [])) if s][:cap]
+
+
+def _pairs(stored: list, sent, fields: tuple[str, ...], new=None, cap: int = 60) -> list[tuple]:
+    """The stored rows the person kept, in their order, with their wording for `fields`; plus
+    rows they added, when `new` makes one. A row naming no stored place is dropped otherwise.
+    Each comes with what the browser sent for it, and whether a stored row was reworded."""
+    out, seen = [], set()
+    for row in (sent if isinstance(sent, list) else [])[:cap]:
+        if not isinstance(row, dict):
+            continue
+        i = row.get("_i")
+        if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(stored) and i not in seen:
+            seen.add(i)
+            item = stored[i].model_copy(deep=True)
+        elif i is None and new is not None:
+            item = new()
+        else:
+            continue
+        reworded = False
+        for f in fields:
+            # Wording sent back as it was stored is left exactly as stored: tidying it here
+            # would change the plan's text, and a changed plan rewrites every document.
+            if f in row and row[f] != getattr(item, f):
+                setattr(item, f, _t(row[f]))
+                reworded = True
+        out.append((item, row, reworded and i is not None))
+    return out
+
+
+def _rows(stored: list, sent, fields: tuple[str, ...], new=None) -> list:
+    return [item for item, _, _ in _pairs(stored, sent, fields, new)]
+
+
+def apply_edits(plan: MasterPlan, edits: dict) -> MasterPlan:
+    """The plan with a person's changes. Only the parts present in `edits` change."""
+    p = plan.model_copy(deep=True)
+    if "offer" in edits and edits["offer"] != plan.offer:
+        p.offer = _t(edits["offer"]) or p.offer  # a plan always says what is offered
+    if "doubt" in edits and edits["doubt"] != plan.doubt:
+        p.doubt = _t(edits["doubt"])
+    for f in ("themes", "schedule", "risks", "decisions", "never_say"):
+        if f in edits and edits[f] != getattr(plan, f):
+            setattr(p, f, _lines(edits[f]))
+    if "areas" in edits:
+        p.areas = [a for a in _rows(plan.areas, edits["areas"], ("name", "approach"),
+                                    lambda: Area(name="", approach="")) if a.name and a.approach]
+    if "innovations" in edits:
+        text = ("name", "problem", "how", "different", "government_sees", "live_by", "fallback", "measure")
+        p.innovations = []
+        for item, _, reworded in _pairs(plan.innovations, edits["innovations"], text,
+                                        lambda: Innovation(name="", problem="", how="", different="",
+                                                           measure="", maturity="new")):
+            if reworded:  # the library's proof was of the idea as it was worded, not as it now reads
+                item.source = None
+                item.maturity = "proposed" if item.maturity == "fielded" else item.maturity
+            if item.name:
+                p.innovations.append(item)
+    if "targets" in edits:
+        p.targets = []
+        for item, _, reworded in _pairs(plan.targets, edits["targets"], ("outcome", "target", "by_when", "measured_by"),
+                                        lambda: Target(outcome="", target="", basis="proposed")):
+            if reworded:  # no source states the new number
+                item.basis = "proposed"
+            if item.outcome and item.target:
+                p.targets.append(item)
+    if "people" in edits:
+        people = []
+        for person, sent, _ in _pairs(plan.people, edits["people"], ("role", "why"), lambda: Person(role="")):
+            if "name" in sent and (sent["name"] or None) != person.name:
+                name = _t(sent["name"], 200) or None
+                if name != person.name:  # the library's proof was for the name it gave, not this one
+                    person.name, person.source = name, None
+            if person.role:
+                people.append(person)
+        p.people = people
+    # Proven rows can be left out, never reworded: their words are the file's.
+    for f in ("references", "methods", "company_facts", "savings"):
+        if f in edits:
+            setattr(p, f, _rows(getattr(plan, f), edits[f], ()))
+    if "products" in edits and isinstance(edits["products"], list):
+        for row in edits["products"]:
+            i = row.get("_i") if isinstance(row, dict) else None
+            if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(p.products) \
+                    and row.get("fits") is False and p.products[i].fits:
+                p.products[i].fits = False
+                p.products[i].why_not = "Left out of this offer by your team."
+    return p
+
+
 def proven_facts(plan: MasterPlan) -> str:
     """The company facts in the plan that code found, word for word, in the library file cited.
     The reviewer is told these, so a true statement about the company isn't called unsupported."""

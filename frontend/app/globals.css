@@ -660,6 +660,42 @@
 .cap-legend li { display: flex; align-items: center; gap: 8px; }
 .cap-contacts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink); }
 
+/* ---- solution (SolutionTab): the plan every document is written from ---- */
+.soln { max-width: 820px; }
+.soln-section { padding-top: 14px; border-top: 1px solid var(--line); }
+.soln-hint { margin-bottom: 8px; }
+.soln-offer { font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--ink); margin: 4px 0 0; }
+.soln-text { font-size: 13px; line-height: 1.5; color: var(--ink); margin: 4px 0 0; }
+.soln-sub { font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 4px; }
+.soln-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.soln-list > li { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.5; color: var(--ink); padding-left: 12px; border-left: 2px solid var(--line); }
+.soln-list > li > b { font-weight: 600; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.soln-lines { list-style: disc; margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.soln-label { font-weight: 600; color: var(--muted); }
+.soln-badge { font-weight: 500; white-space: nowrap; }
+.soln-open { font-weight: 500; color: var(--watch); }
+.soln-proof { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.soln-savebar {
+  position: sticky; top: 0; z-index: 2;
+  /* The card it sticks inside has padding above it: cover that strip, so the text scrolling
+     past does not show over the bar. */
+  box-shadow: 0 -24px 0 0 var(--card), 0 6px 12px -8px rgba(0, 0, 0, 0.35);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 4px; padding: 10px 12px; font-size: 13px; line-height: 1.45; color: var(--ink);
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px;
+}
+.soln-savebar > span { flex: 1; min-width: 240px; }
+.soln-field { gap: 3px; }
+.soln-input {
+  width: 100%; padding: 7px 9px; font: inherit; font-size: 13px; line-height: 1.45; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 5px; resize: vertical;
+}
+.soln-input:focus-visible { outline: 2px solid var(--bid-ink); outline-offset: 1px; }
+.soln-lines-edit { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.soln-line-edit { display: flex; align-items: flex-start; gap: 10px; }
+.soln-remove { align-self: flex-start; color: var(--watch); }
+.soln-add { align-self: flex-start; margin-top: 8px; }
+
 
 /* ---------------------------------------------------------------------------
    Where a bid is: the step line under its title (app/BidSteps.tsx).

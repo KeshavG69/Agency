@@ -661,7 +661,46 @@ export interface PhaseGrade {
   };
   note?: string;
 }
+/** A fact about the company with the library file and the exact words it came from. */
+export interface PlanSource {
+  text: string;
+  file_id: string;
+  quote: string;
+  verified: boolean;
+}
+/**
+ * The bid's solution: the one plan every document is written from. Rows carry `_i` (their place
+ * in the saved plan) only while being edited, so the server can keep each row's own proof.
+ */
+export interface SolutionPlan {
+  offer: string;
+  themes: string[];
+  areas: { name: string; approach: string }[];
+  products: { name: string; does: string; fits: boolean; requirement: string; role: string; why_not: string; maturity: PlanMaturity; source?: PlanSource | null }[];
+  innovations: { name: string; problem: string; how: string; different: string; government_sees: string; live_by: string; fallback: string; measure: string; maturity: PlanMaturity; source?: PlanSource | null }[];
+  targets: { outcome: string; target: string; by_when: string; measured_by: string; basis: "solicitation" | "company" | "proposed"; reasoning: string }[];
+  savings: { what: string; arithmetic: string; assumptions: string[] }[];
+  schedule: string[];
+  people: { role: string; name?: string | null; why: string; source?: PlanSource | null }[];
+  references: { name: string; contract_number?: string | null; customer: string; value?: string | null; period?: string | null; rating?: string | null; why_relevant: string; facts: PlanSource[] }[];
+  methods: { name: string; meaning: string; source: PlanSource }[];
+  company_facts: PlanSource[];
+  doubt: string;
+  risks: string[];
+  decisions: string[];
+  never_say: string[];
+}
+export type PlanMaturity = "fielded" | "proposed" | "new";
+
 export interface BidPackage {
+  /** The solution, once settled: by a build, or on its own from the Solution tab. */
+  plan?: SolutionPlan;
+  plan_dropped?: string[]; // what was left out because the library did not prove it
+  plan_status?: "building" | "ready" | "failed" | null; // a solution being settled on its own
+  plan_stage?: string | null;
+  plan_error?: string | null;
+  plan_edited_at?: string | null;
+  plan_edited_by?: string | null;
   not_written?: string[]; // documents the last build could not write, by title
   status: "building" | "ready" | "failed" | null;
   stage?: string | null;
@@ -697,6 +736,16 @@ export async function fetchBidPackage(id: string): Promise<BidPackage> {
 /** Builds what changed and keeps the rest; `fresh` settles a new plan and rewrites every document. */
 export async function buildBidPackage(id: string, fresh = false): Promise<BidPackage> {
   const { data } = await apiClient.post(`${pkgUrl(id)}/build`, null, { params: fresh ? { fresh: true } : undefined });
+  return data;
+}
+/** Settles the solution without writing a document; `fresh` replaces one already settled. */
+export async function buildSolution(id: string, fresh = false): Promise<BidPackage> {
+  const { data } = await apiClient.post(`${pkgUrl(id)}/plan`, null, { params: fresh ? { fresh: true } : undefined });
+  return data;
+}
+/** Saves changes to the solution. Only the parts sent change; rows keep their proof by `_i`. */
+export async function saveSolution(id: string, plan: Record<string, unknown>): Promise<BidPackage> {
+  const { data } = await apiClient.patch(`${pkgUrl(id)}/plan`, { plan });
   return data;
 }
 
