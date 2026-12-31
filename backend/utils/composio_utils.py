@@ -593,6 +593,54 @@ def fetch_messages_for_domain(
     return out
 
 
+def search_messages(user_id: str, query: str, limit: int = 50) -> list[dict]:
+    """The mailbox's messages that Outlook's own search finds for `query` (KQL: a quoted phrase,
+    or `participants:someone@x.com`), sent mail included. The same shape as
+    fetch_messages_for_domain, plus `snippet` and `web_link`. Search is loose, so the caller checks
+    each hit itself. Never raises: a search that fails finds nothing."""
+    client = get_composio_client()
+    out: list[dict] = []
+    skip = 0
+    try:
+        while len(out) < limit:
+            resp = client.tools.execute(
+                "OUTLOOK_SEARCH_MESSAGES",
+                {"user_id": "me", "query": query, "top": min(50, limit - len(out)), "skip": skip,
+                 "select": ["subject", "from", "toRecipients", "ccRecipients", "body", "bodyPreview",
+                            "receivedDateTime", "conversationId", "webLink"]},
+                user_id=user_id, dangerously_skip_version_check=True,
+            )
+            data = _resp_data(resp)
+            page = data.get("value") or data.get("messages") or data.get("items") or []
+            if not page:
+                break
+            for m in page:
+                sender_email, sender_name = _addr(m.get("from"))
+                body = m.get("body")
+                is_html = isinstance(body, dict) and (body.get("contentType") or "").lower() == "html"
+                out.append({
+                    "message_id": m.get("id"),
+                    "sender_email": (sender_email or "").strip().lower(),
+                    "sender_name": sender_name,
+                    "recipients": [(a or "").strip().lower() for a, _ in
+                                   (_addr(r) for r in (m.get("toRecipients") or []) + (m.get("ccRecipients") or []))
+                                   if a],
+                    "subject": m.get("subject") or "",
+                    "snippet": (m.get("bodyPreview") or "")[:280],
+                    "body": (body.get("content") or "") if isinstance(body, dict) else (body or ""),
+                    "body_is_html": is_html if isinstance(body, dict) else None,
+                    "received_at": m.get("receivedDateTime"),
+                    "conversation_id": m.get("conversationId"),
+                    "web_link": m.get("webLink"),
+                })
+            skip += len(page)
+            if not data.get("@odata.nextLink"):
+                break
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Outlook search failed for %s: %s", user_id, type(exc).__name__)
+    return [m for m in out if m["message_id"]][:limit]
+
+
 def fetch_outlook_message(message_id: str, user_id: str) -> dict:
     """One Outlook message's essentials for triage (sender, subject, snippet, ...).
 

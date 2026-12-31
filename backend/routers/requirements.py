@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from pydantic import BaseModel
 
 from auth.dependencies import get_current_user
+from utils.pricing_view import can_see_pricing, guarded, is_price_line
 from client.crm_store import get_crm_store
 from client.requirements_store import get_requirements_store
 from models.requirements import ItemKind
@@ -54,6 +55,7 @@ def _found(row: dict | None) -> dict:
 
 
 @router.get("")
+@guarded
 def get_requirements(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     org = _scope(opportunity_id, current_user)
     store = get_requirements_store()
@@ -63,6 +65,7 @@ def get_requirements(opportunity_id: str, current_user: dict = Depends(get_curre
 
 
 @router.post("/read")
+@guarded
 def read_now(opportunity_id: str, only_if_new: bool = False,
              current_user: dict = Depends(get_current_user)) -> dict:
     """Read (or re-read, after an amendment) the solicitation's files. `only_if_new` is the Bid's
@@ -75,6 +78,7 @@ def read_now(opportunity_id: str, only_if_new: bool = False,
 
 
 @router.get("/access")
+@guarded
 def access(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """What this person can do with the bid's files, and where those files live."""
     org = _scope(opportunity_id, current_user)
@@ -85,6 +89,7 @@ def access(opportunity_id: str, current_user: dict = Depends(get_current_user)) 
     storage = provider(org)
     return {
         "can_download": can_download(current_user),
+        "can_see_pricing": can_see_pricing(current_user),
         "sharepoint_connected": bool(storage),
         "storage_name": NAMES.get(storage),
         "folder_url": (opp.get("sharepoint_folder") or {}).get("web_url"),
@@ -100,6 +105,7 @@ class ItemEdit(BaseModel):
 
 
 @router.patch("/items/{item_id}")
+@guarded
 def edit_item(opportunity_id: str, item_id: str, body: ItemEdit,
               current_user: dict = Depends(get_current_user)) -> dict:
     org = _scope(opportunity_id, current_user)
@@ -121,6 +127,7 @@ class ItemAdd(BaseModel):
 
 
 @router.post("/items")
+@guarded
 def add_item(opportunity_id: str, body: ItemAdd, current_user: dict = Depends(get_current_user)) -> dict:
     org = _scope(opportunity_id, current_user)
     if not body.title.strip():
@@ -130,12 +137,14 @@ def add_item(opportunity_id: str, body: ItemAdd, current_user: dict = Depends(ge
 
 
 @router.delete("/items/{item_id}")
+@guarded
 def remove_item(opportunity_id: str, item_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     org = _scope(opportunity_id, current_user)
     return _found(get_requirements_store().remove_item(org, opportunity_id, item_id))
 
 
 @router.post("/items/{item_id}/file")
+@guarded
 async def attach_file(opportunity_id: str, item_id: str, file: UploadFile = File(...),
                       current_user: dict = Depends(get_current_user)) -> dict:
     """Attach the finished document to a checklist line. It goes in the bid's SharePoint folder
@@ -172,6 +181,7 @@ async def attach_file(opportunity_id: str, item_id: str, file: UploadFile = File
 
 
 @router.post("/amendment")
+@guarded
 async def add_amendment(opportunity_id: str, files: list[UploadFile] = File(...),
                         current_user: dict = Depends(get_current_user)) -> dict:
     """Add an amendment: it joins the solicitation's files, goes in the Solicitation folder, and
@@ -202,6 +212,7 @@ async def add_amendment(opportunity_id: str, files: list[UploadFile] = File(...)
 
 
 @router.post("/approve")
+@guarded
 def approve(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """A person confirms the list is right. This is what satisfies the task flow's
     'check requirements' step, so the next step comes up straight away."""
@@ -218,6 +229,7 @@ def approve(opportunity_id: str, current_user: dict = Depends(get_current_user))
 
 
 @router.post("/generate")
+@guarded
 def generate(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """Write every document Collecct can, skipping those already written."""
     org = _scope(opportunity_id, current_user)
@@ -232,6 +244,7 @@ class WriteRequest(BaseModel):
 
 
 @router.post("/items/{item_id}/write")
+@guarded
 def write_item(opportunity_id: str, item_id: str, body: WriteRequest | None = None,
                current_user: dict = Depends(get_current_user)) -> dict:
     """Write, or rewrite, one document. A note is kept on the line, so every later rewrite of
@@ -270,6 +283,7 @@ def _item(org: str, opportunity_id: str, item_id: str) -> dict:
 
 
 @router.get("/items/{item_id}/chat")
+@guarded
 def get_chat(opportunity_id: str, item_id: str, after: str | None = None,
              current_user: dict = Depends(get_current_user)) -> dict:
     """The document's chat (new messages only, with `after`) and what the writer is doing now."""
@@ -296,6 +310,7 @@ def get_chat(opportunity_id: str, item_id: str, after: str | None = None,
 
 
 @router.post("/items/{item_id}/chat")
+@guarded
 def send_chat(opportunity_id: str, item_id: str, body: ChatMessage,
               current_user: dict = Depends(get_current_user)) -> dict:
     """One message to the writer. A question is answered without touching the file; a change
@@ -369,6 +384,7 @@ def _clip(text: str, n: int = 90) -> str:
 
 
 @router.get("/items/{item_id}/preview")
+@guarded
 def preview(opportunity_id: str, item_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """The drafted document as it is in the bid folder now, block by block, for the in-app preview.
     Read from the file itself, so edits people made in Word or Google Docs show."""
@@ -395,7 +411,7 @@ def preview(opportunity_id: str, item_id: str, current_user: dict = Depends(get_
 
 
 def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool = True,
-                   folders: bool = False) -> list[tuple[str, bytes]]:
+                   folders: bool = False, pricing: bool = True) -> list[tuple[str, bytes]]:
     """Every file on the checklist as it stands in the file storage now, as (unique name, bytes).
 
     `due_only` leaves out drafts prepared for later rounds: what goes to the government now must
@@ -410,6 +426,8 @@ def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool =
     docs = crm.documents_by_id([f["id"] for i in row.get("items") or [] for f in i.get("files") or []])
     for item in row.get("items") or []:
         if due_only and not item.get("due_now", True):
+            continue
+        if not pricing and is_price_line(item):  # this person may not take the price files out
             continue
         prefix = ""
         if folders and item.get("phase"):
@@ -436,13 +454,15 @@ def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool =
 
 
 @router.get("/package.zip")
+@guarded
 def download_package(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> Response:
     """All the bid's files in one download."""
     org = _scope(opportunity_id, current_user)
     _need_download(current_user)
     row = _found(get_requirements_store().get(org, opportunity_id))
     # The download is every round's documents, each in its round's folder, and nothing else.
-    files = _package_files(org, opportunity_id, row, due_only=False, folders=True)
+    files = _package_files(org, opportunity_id, row, due_only=False, folders=True,
+                           pricing=can_see_pricing(current_user))
     if not files:
         raise HTTPException(status_code=404, detail="No files yet")
     buf = io.BytesIO()
@@ -486,6 +506,7 @@ def _size_warning(row: dict, files: list[tuple[str, bytes]]) -> str | None:
 
 
 @router.post("/email")
+@guarded
 def build_email(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """Write the submission email from the solicitation's rules and the files on the checklist."""
     org = _scope(opportunity_id, current_user)
@@ -511,6 +532,7 @@ class EmailEdit(BaseModel):
 
 
 @router.get("/email/check")
+@guarded
 def email_check(opportunity_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """What's still outstanding, shown beside the email before a draft is created."""
     org = _scope(opportunity_id, current_user)
@@ -518,6 +540,7 @@ def email_check(opportunity_id: str, current_user: dict = Depends(get_current_us
 
 
 @router.post("/email/outlook")
+@guarded
 def create_outlook_draft(opportunity_id: str, body: EmailEdit,
                          current_user: dict = Depends(get_current_user)) -> dict:
     """Put the email and every file in the user's OWN Outlook Drafts. It is never sent from here."""
@@ -528,7 +551,7 @@ def create_outlook_draft(opportunity_id: str, body: EmailEdit,
     store = get_requirements_store()
     row = _found(store.get(org, opportunity_id))
     store.set_email(org, opportunity_id, body.model_dump())
-    files = _package_files(org, opportunity_id, row)
+    files = _package_files(org, opportunity_id, row, pricing=can_see_pricing(current_user))
     from utils.outlook_draft import OutlookNotConnected, create_draft
 
     try:

@@ -130,3 +130,37 @@ def test_advanced_analysis_is_bought_before_the_workbook_and_a_declined_card_is_
     with pytest.raises(priceiq.PriceIQError) as e:
         priceiq.advanced("org", "p1")
     assert str(e.value) == priceiq.ADVANCED_UNPAID
+
+
+def test_advanced_names_the_subcontractors(monkeypatch):
+    from client import priceiq
+
+    seen = {}
+
+    class R:
+        status_code = 200
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    def call(method, path, key, **kw):
+        seen.update(kw)
+        return R(seen.pop("answer"))
+
+    monkeypatch.setattr(priceiq, "_call", call)
+    monkeypatch.setattr(priceiq, "_key", lambda org: "piq_x")
+    seen["answer"] = {"advanced": True, "subcontractors": ["Acme Corp", "Orbit Labs"]}
+    got = priceiq.advanced_result("org", "p1", ["Acme Corp", " ", "Orbit Labs"])
+    assert seen["json"] == {"subcontractors": [{"name": "Acme Corp"}, {"name": "Orbit Labs"}]}
+    assert got == {"ok": True, "subcontractors": ["Acme Corp", "Orbit Labs"]}
+    # A PriceIQ from before it took subcontractors answers without them: say so, don't pretend.
+    seen["answer"] = {"advanced": True}
+    assert priceiq.advanced_result("org", "p1", ["Acme Corp"]) == {"ok": True, "subcontractors": None}
+    # No subcontractor: nothing is sent, exactly as before.
+    seen.pop("json")
+    seen["answer"] = {"advanced": True}
+    priceiq.advanced_result("org", "p1", [])
+    assert "json" not in seen

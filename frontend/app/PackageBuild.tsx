@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTeamGate } from "./TeamQuestion";
 import { buildBidPackage, type Opportunity } from "@/lib/data";
 import { bidAccessQuery, bidPackageQuery, queryKeys, requirementsQuery } from "@/lib/queries";
 import { useToastStore } from "@/lib/stores/toastStore";
@@ -29,6 +30,7 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
     },
   });
 
+  const teamGate = useTeamGate(opp);
   const p = q.data;
   const building = p?.status === "building" || build.isPending;
   const built = (p?.grades ?? []).length > 0;
@@ -105,7 +107,7 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
               </button>
             </>
           ) : (
-            <button className="btn primary" onClick={() => (noStorage ? setConnectOpen(true) : build.mutate(false))}>
+            <button className="btn primary" onClick={() => (noStorage ? setConnectOpen(true) : teamGate(() => build.mutate(false)))}>
               {failed ? "Try again" : "Write the documents"}
             </button>
           )}

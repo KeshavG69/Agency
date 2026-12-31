@@ -14,7 +14,7 @@ import RestrictedDocs from "@/app/RestrictedDocs";
 import { AgentTrail } from "@/components/agent/AgentTrail";
 import { PageTransition, switchView } from "@/components/PageTransition";
 import { useQueryState, useQueryStates, parseAsString, debounce } from "nuqs";
-import { pipelineParsers } from "@/lib/pipeline-params";
+import { GROUP_KEYS, GROUP_LABELS, pipelineParsers } from "@/lib/pipeline-params";
 import {
   fetchOpportunityPage,
   fetchOpportunityCounts,
@@ -61,6 +61,10 @@ import ContactsGraph from "./ContactsGraph";
 import RequirementsTab from "./RequirementsTab";
 import CapabilityTab from "./CapabilityTab";
 import SolutionTab from "./SolutionTab";
+import { SubcontractorsTab } from "./SubcontractorsTab";
+import { EmailsTab } from "./EmailsTab";
+import RailDocuments from "./RailDocuments";
+import TeamQuestion, { useTeamGate } from "./TeamQuestion";
 import ScorecardTab from "./ScorecardTab";
 import SharePointGraph from "./SharePointGraph";
 import WorkflowSettings from "./WorkflowSettings";
@@ -389,6 +393,7 @@ function Console({ user }: { user: User }) {
   // --- server-side pagination state (replaces "load every opp") ---
   const PAGE = 50;
   const [counts, setCounts] = useState<Record<string, number>>({}); // filter-pill counts (server)
+  const [groupCounts, setGroupCounts] = useState<Record<string, number>>({}); // the five groups (server)
   const [decidingId, setDecidingId] = useState<string | null>(null); // row whose verdict is saving
   // Pipeline layout: the sortable table, or the verdict board. Remembered per browser; the
   // Console only mounts client-side (behind the auth splash), so reading storage here is safe.
@@ -426,6 +431,7 @@ function Console({ user }: { user: User }) {
   const params = useMemo(
     () => ({
       status: filter,
+      group: urlParams.group,
       agencies: facets.agencies,
       naics: facets.naics,
       setAsides: facets.setAsides,
@@ -435,7 +441,7 @@ function Console({ user }: { user: User }) {
       q: debouncedQuery,
       postedDate: viewingDate,
     }),
-    [filter, facets, debouncedQuery, viewingDate],
+    [filter, urlParams.group, facets, debouncedQuery, viewingDate],
   );
 
   // "Load more" grows ONE query's window rather than appending a second query's result.
@@ -513,7 +519,8 @@ function Console({ user }: { user: User }) {
   // Per-status pill counts + in-flight total (for the poll) — recomputed when filters change.
   const loadCounts = useCallback(async () => {
     try {
-      const { counts: c, in_flight } = await fetchOpportunityCounts(params);
+      const { counts: c, in_flight, groups } = await fetchOpportunityCounts(params);
+      if (groups) setGroupCounts(groups);
       setCounts(c);
       setInFlight(in_flight);
     } catch {
@@ -1280,6 +1287,23 @@ function Console({ user }: { user: User }) {
         </section>
       ) : (
         <div className="pipeline">
+          {/* The five groups the team sorts its work into. A push, not a replace, so the browser's
+              Back returns to the group you came from. */}
+          <div className="pipe-groups" role="tablist" aria-label="Pipeline groups">
+            {GROUP_KEYS.map((g) => (
+              <button
+                key={g}
+                type="button"
+                role="tab"
+                aria-selected={urlParams.group === g}
+                className={`pipe-group${urlParams.group === g ? " on" : ""}`}
+                onClick={() => void setUrlParams({ group: g }, { history: "push" })}
+              >
+                {GROUP_LABELS[g]}
+                {g !== "all" && groupCounts[g] != null && <span className="c">{groupCounts[g]}</span>}
+              </button>
+            ))}
+          </div>
           <FilterBar
             filters={FILTERS.map((f) => ({ key: f.key, label: f.label }))}
             filter={filter}
@@ -2013,6 +2037,7 @@ function Detail({
   const pkgBuilt = (pkg?.grades ?? []).length > 0;
   const pkgBuilding = pkg?.status === "building";
   const askBuild = useUiStore((s) => s.setBuildPackageFor);
+  const teamGate = useTeamGate(opp);
   // What the footer is doing about a build it was asked for: reading first, then starting.
   const autoStart = usePackageAutoStart(opp);
   // The footer button starts a build too, so it carries the same pricing-and-cost notice.
@@ -2048,6 +2073,9 @@ function Detail({
       label: "Overview",
       views: [
         { key: "info", label: "Summary" },
+        // What we offer and who with, beside the summary: decided before any document says it.
+        { key: "solution", label: "Solution", count: pkg?.plan_status === "building" ? "building" : undefined },
+        { key: "subcontractors", label: "Subcontractors" },
         { key: "capability", label: "Capability", count: capGaps ? `${capGaps} gaps` : undefined },
         // No count: the trail's length is not a to-do, and a number here would read as one.
         { key: "agent", label: "How it was decided" },
@@ -2059,8 +2087,6 @@ function Detail({
       // What is written, not what is ticked: the number a person is actually waiting on.
       count: pkgBuilding ? "writing" : progress.toWrite ? `${progress.written}/${progress.toWrite}` : undefined,
       views: [
-        // First, because it is decided first: what we offer, before any document says it.
-        { key: "solution", label: "Solution", count: pkg?.plan_status === "building" ? "building" : undefined },
         { key: "requirements", label: "What to submit", count: reqItems.length || undefined },
         { key: "scorecard", label: "Review", count: pkgBuilding ? "writing" : toFix ? `${toFix} to fix` : undefined },
       ],
@@ -2071,16 +2097,18 @@ function Detail({
       count: opp.recommended_contacts?.length || undefined,
       views: [
         { key: "contacts", label: "Contacts", count: opp.recommended_contacts?.length || undefined },
+        { key: "emails", label: "Emails" },
         { key: "activity", label: "Activity", count: tasks.length || undefined },
       ],
     },
     { key: "files", label: "Files", count: docs.length || undefined, views: [{ key: "documents", label: "Files" }] },
   ];
   const group = groups.find((g) => g.views.some((v) => v.key === tab)) ?? groups[0];
+  // The one step the bid is on now, said in a word next to its name.
+  const phase = progress.sent ? "Sent" : progress.current?.label;
 
   const due = dueLabel(opp.response_deadline);
   const assigned = opp.assigned_to ?? [];
-  const folderUrl = opp.sharepoint_folder?.web_url ?? null;
 
   return (
     <RecordLayout
@@ -2098,7 +2126,10 @@ function Detail({
           </button>
           <div className="dh-top">
             <div>
-              <h1>{opp.title}</h1>
+              <h1>
+                {opp.title}
+                {phase && <span className="phase-pill">Phase: {phase}</span>}
+              </h1>
               <div className="dh-sub">
                 {opp.agency && <span>{opp.agency}</span>}
                 {opp.solicitation_number && (
@@ -2136,6 +2167,7 @@ function Detail({
       }
       rail={
         <>
+          <RailDocuments opp={opp} onAll={() => setTab("documents")} />
           <RailCard title="Decision">
             {/* Manual override of the Analyst's verdict. */}
             <div className="rc-actions">
@@ -2174,18 +2206,6 @@ function Detail({
             <RailRow label="Vehicle" value={opp.contract_vehicle} />
           </RailCard>
 
-          <RailCard title="Bid folder">
-            {folderUrl ? (
-              <a className="rc-link" href={folderUrl} target="_blank" rel="noreferrer">
-                {opp.sharepoint_folder?.name ?? "Open folder"} ↗
-              </a>
-            ) : (
-              <div className="rc-note" style={{ marginTop: 0 }}>
-                No folder linked yet.
-              </div>
-            )}
-          </RailCard>
-
           {isAdmin && (
             <RailCard title="Members">
               <div className="rc-actions">
@@ -2219,10 +2239,13 @@ function Detail({
                 <button
                   className="btn primary"
                   disabled={pkgBuilding || autoStart !== "idle"}
-                  onClick={() => {
-                    askBuild(opp.id);
-                    setTab("requirements");
-                  }}
+                  onClick={() =>
+                    // Who is on the team is asked first, once: the documents say who does the work.
+                    teamGate(() => {
+                      askBuild(opp.id);
+                      setTab("requirements");
+                    })
+                  }
                 >
                   {pkgBuilding || autoStart === "starting" ? (
                     <>
@@ -2332,9 +2355,11 @@ function Detail({
         </>
       }
     >
+      <TeamQuestion opp={opp} onAdd={() => setTab("subcontractors")} />
       <SubNav items={group.views} active={tab} onSelect={setTab} label={group.label} />
       {tab === "info" && <InfoTab opp={opp} />}
       {tab === "solution" && <SolutionTab opp={opp} />}
+      {tab === "subcontractors" && <SubcontractorsTab opp={opp} />}
       {tab === "requirements" && <RequirementsTab opp={opp} />}
       {tab === "scorecard" && <ScorecardTab opp={opp} />}
       {tab === "capability" && <CapabilityTab opp={opp} />}
@@ -2348,6 +2373,7 @@ function Detail({
           onContactsChange={onContactsChange}
         />
       )}
+      {tab === "emails" && <EmailsTab opp={opp} />}
       {tab === "documents" && <DocumentsTab opp={opp} />}
       {tab === "activity" && <ActivityTab opp={opp} tasks={tasks} calls={calls} />}
       {/* What the agents did to this opportunity and WHY. Mounted only when selected, so its
@@ -3116,6 +3142,7 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
   // re-opening Organisation is instant instead of re-fetching all three every time.
   const orgQ = useQuery(organizationQuery());
   const org = orgQ.data?.org ?? null;
+  const pricingAllowed: string[] = org?.workflow?.pricing_allowed ?? [];
   const members = orgQ.data?.members ?? [];
   const invites = orgQ.data?.invites ?? [];
   const loading = orgQ.isPending;
@@ -3435,6 +3462,28 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
                         </div>
                         <span className="pill">{m.role === "admin" ? "Admin" : "Member"}</span>
                       </div>
+                      {m.role === "admin" ? (
+                        <div style={{ fontSize: 12, color: "var(--faint)", marginTop: 8 }}>Sees pricing (every admin does)</div>
+                      ) : (
+                        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginTop: 8, cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            checked={pricingAllowed.some((e) => e.toLowerCase() === (m.email || "").toLowerCase())}
+                            disabled={busy === `price-${m.id}`}
+                            onChange={(e) => {
+                              const mail = (m.email || "").toLowerCase();
+                              const next = e.target.checked
+                                ? [...pricingAllowed.filter((x) => x.toLowerCase() !== mail), mail]
+                                : pricingAllowed.filter((x) => x.toLowerCase() !== mail);
+                              act(`price-${m.id}`, () => organizationsApi.updateOrganization({ pricing_allowed: next }));
+                            }}
+                          />
+                          Can see pricing
+                          <span style={{ color: "var(--faint)", fontSize: 12 }}>
+                            (off: only the total price, no breakdown or price files)
+                          </span>
+                        </label>
+                      )}
                       {!isSelf && (
                         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                           {m.role === "admin" ? (

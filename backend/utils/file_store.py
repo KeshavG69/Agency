@@ -67,5 +67,20 @@ def file_to_library(organization_id: str, filename: str, content: bytes) -> dict
     return _writer(organization_id).file_to_library(organization_id, filename, content)
 
 
+def ensure_child_folder(organization_id: str, folder: dict, parent_id: str, parent_path: str,
+                        name: str) -> dict:
+    """{"id", "web_url"} of the folder `name` inside a folder of the bid, made if it is missing.
+    `parent_path` is the parent's path from the library root (SharePoint looks a child up by it;
+    Google Drive ignores it)."""
+    safe = sharepoint_writer._sanitize(name)
+    if _holding(folder) is google_drive:
+        made = google_drive.ensure_folder(parent_id, safe, google_drive.account(organization_id),
+                                          folder.get("drive_id") or google_drive.MY_DRIVE)
+        return {"id": made.get("id"), "web_url": made.get("webViewLink"), "name": safe}
+    made = sharepoint_writer.ensure_folder(folder["drive_id"], parent_id, parent_path, safe,
+                                           graph_account(sharepoint_entity(organization_id)))
+    return {"id": made.get("id"), "web_url": made.get("webUrl"), "name": safe}
+
+
 def provision_bid_folders(organization_id: str, opp: dict) -> dict:
     return _writer(organization_id).provision_bid_folders(organization_id, opp)

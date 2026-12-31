@@ -431,11 +431,13 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
                 if phase and i.get("phase") == item.get("phase") and i.get("id") != item_id
                 and not i.get("dropped_by_reread")]
     from client.llm_client import cost_meter
+    from utils.team import bid_team_text
 
+    team = bid_team_text(organization_id, opportunity_id) if phase else ""
     with cost_meter() as spent:
         res = write_with_skill(organization_id, {**opp, "id": opportunity_id}, bid if phase else row, brief, source,
                                employee_email, voice=voice, on_search=on_step,
-                               plan=(pkg.get("plan_text") or "") if phase else "", phase=phase,
+                               plan=((pkg.get("plan_text") or "") + team) if phase else "", phase=phase,
                                siblings=siblings, output=output)
     # What this document cost to write, kept on its line (the exact charge, see client/llm_client.py).
     store.edit_item(organization_id, opportunity_id, item_id, {"gen_cost": spent.usage})

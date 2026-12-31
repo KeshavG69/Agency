@@ -83,7 +83,10 @@ def settle_plan(organization_id: str, opportunity_id: str, opp: dict, source: st
 
     stage("Settling one plan for the whole bid")
     t = time.time()
-    plan, proof = build_master_plan(organization_id, {**opp, "id": opportunity_id}, bid, source, employee_email)
+    from utils.team import bid_team_text
+
+    plan, proof = build_master_plan(organization_id, {**opp, "id": opportunity_id}, bid, source, employee_email,
+                                    team=bid_team_text(organization_id, opportunity_id))
     timings["master_plan"] = round(time.time() - t)
     pkg.set(organization_id, opportunity_id, {
         "bid": bid, "plan": plan.model_dump(), "plan_text": plan_text(plan),
@@ -165,7 +168,12 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
                                              prev, fresh, stage, timings)
         if not kept:
             prev = {}
-        plan_hash = _hash(plan_text(plan))
+        # The bid's subcontractors are read after the plan wherever it is read. None gives "",
+        # so a bid without them is written from the same mark as before.
+        from utils.team import bid_team_text
+
+        team = bid_team_text(organization_id, opportunity_id)
+        plan_hash = _hash(plan_text(plan) + team)
 
         jobs, theirs = _jobs(bid)
         wanted = []
@@ -308,7 +316,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             now_reviewed["all"] = all_mark
         else:
             try:
-                clashes = check_consistency([p for p, _ in files.values()], plan_text(plan))
+                clashes = check_consistency([p for p, _ in files.values()], plan_text(plan) + team)
                 now_reviewed["all"] = all_mark
             except Exception:  # noqa: BLE001
                 logger.exception("Package: consistency check failed")

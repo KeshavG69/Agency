@@ -251,7 +251,7 @@ def _prove(plan: MasterPlan, organization_id: str) -> dict:
 
 
 def build_master_plan(organization_id: str, opp: dict, bid: dict, source_text: str,
-                      employee_email: str | None = None, on_search=None) -> tuple[MasterPlan, dict]:
+                      employee_email: str | None = None, on_search=None, team: str = "") -> tuple[MasterPlan, dict]:
     """Research the library and settle the plan. Returns (plan, {"dropped": [...]})."""
     from agent.document_writer import document_tools
     from utils.library_tools import library_tools
@@ -273,7 +273,7 @@ def build_master_plan(organization_id: str, opp: dict, bid: dict, source_text: s
 
     brief = (f"BID: {opp.get('title')} ({opp.get('solicitation_number') or 'no number'}), "
              f"{opp.get('agency') or ''}\n\nROUNDS, DOCUMENTS AND SCORING (read from the solicitation):\n"
-             f"{json.dumps(bid, default=str)[:60000]}\n\nResearch, decide, and return the plan as JSON.")
+             f"{json.dumps(bid, default=str)[:60000]}{team}\n\nResearch, decide, and return the plan as JSON.")
     plan = run_structured(build, brief, MasterPlan, label=f"Master plan {str(opp.get('title'))[:40]}",
                           max_attempts=2)
     report = _prove(plan, organization_id)

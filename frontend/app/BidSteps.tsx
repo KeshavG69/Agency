@@ -1,5 +1,6 @@
 "use client";
 
+import { useTeam } from "./TeamQuestion";
 import { useQuery } from "@tanstack/react-query";
 import type { Opportunity } from "@/lib/data";
 import { bidPackageQuery, requirementsQuery } from "@/lib/queries";
@@ -10,7 +11,7 @@ import type { TabKey } from "@/lib/stores/uiStore";
  * but its screens are organised by kind of thing, so "where am I" used to be told in six
  * places that could disagree. Everything that states progress reads it from here.
  */
-export type StepKey = "decide" | "read" | "write" | "review" | "price" | "send";
+export type StepKey = "decide" | "read" | "team" | "write" | "review" | "price" | "send";
 export type StepState = "done" | "now" | "busy" | "todo";
 
 export type BidStep = {
@@ -50,6 +51,7 @@ const day = (iso?: string | null) => {
 export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
   const items = (useQuery(requirementsQuery(opp.id)).data?.items ?? []).filter((i) => !i.replaced_by_package);
   const pkg = useQuery(bidPackageQuery(opp.id)).data;
+  const team = useTeam(opp);
 
   const writes = items.filter(
     (i) => (i.production ?? "write") === "write" || (i.production === "sign" && !!i.gen_status),
@@ -85,6 +87,15 @@ export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
       note: read ? `${items.length} requirements` : "Solicitation not read",
     },
     {
+      // Who does the work is settled before anything is written, because every document says it.
+      key: "team",
+      label: "Team",
+      tab: "subcontractors",
+      note: team.count
+        ? `${team.count} subcontractor${team.count === 1 ? "" : "s"}`
+        : team.solo ? "Just us" : "Any subcontractors?",
+    },
+    {
       key: "write",
       label: "Write",
       tab: "requirements",
@@ -118,6 +129,8 @@ export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
   const done: Record<StepKey, boolean> = {
     decide: decided,
     read,
+    // Documents already written are from before this was asked: don't send that bid backwards.
+    team: team.answered || built,
     write: built && !building,
     review: reviewed,
     // A solicitation that asks for no price has nothing to do here.

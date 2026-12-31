@@ -154,15 +154,33 @@ ADVANCED_UNPAID = ("The price is in, but PriceIQ couldn't charge for the advance
                    "PriceIQ and run Advanced Analysis there.")
 
 
-def advanced(organization_id: str, proposal_id: str) -> bool:
+def advanced_result(organization_id: str, proposal_id: str, subcontractors: list[str] | None = None) -> dict:
     """Buy PriceIQ's advanced analysis for a priced proposal: the step that unlocks its workbook.
     PriceIQ charges once per proposal however often this is called, so a rerun is safe.
-    False when this PriceIQ has no such step (an older one, whose workbook needs none)."""
+
+    `subcontractors` names the bid's subcontractors, so the workbook has a sheet for each. No hours
+    are moved to them here: the price stays the prime's until a person assigns the work in PriceIQ.
+    Returns {"ok", "subcontractors"}: `ok` is False when this PriceIQ has no such step (an older
+    one, whose workbook needs none); `subcontractors` is the names PriceIQ now holds, or None when
+    it did not say (none were sent, or it is a PriceIQ from before it took them)."""
+    names = [n.strip() for n in subcontractors or [] if (n or "").strip()]
+    kw = {"json": {"subcontractors": [{"name": n} for n in names]}} if names else {}
     r = _call("POST", f"/api/proposals/{proposal_id}/advanced", _key(organization_id), timeout=120,
-              passes=(402, 403, 404, 405))
+              passes=(402, 403, 404, 405), **kw)
     if r.status_code == 402:
         raise PriceIQError(ADVANCED_UNPAID)
-    return r.status_code < 400
+    held = None
+    if names and r.status_code < 400:
+        try:
+            got = r.json().get("subcontractors")
+            held = [str(x) for x in got] if isinstance(got, list) and got else None
+        except Exception:  # noqa: BLE001
+            held = None
+    return {"ok": r.status_code < 400, "subcontractors": held}
+
+
+def advanced(organization_id: str, proposal_id: str) -> bool:
+    return advanced_result(organization_id, proposal_id)["ok"]
 
 
 def workbook(organization_id: str, proposal_id: str) -> bytes:

@@ -25,6 +25,10 @@ import {
   fetchBidAccess,
   fetchCapability,
   fetchBidPackage,
+  fetchBidEmails,
+  fetchSubcontractors,
+  fetchSubcontractorFiles,
+  fetchSubcontractorDocs,
   fetchRequirements,
   fetchSharePointGraph,
   fetchTodayPlan,
@@ -67,6 +71,10 @@ export const queryKeys = {
   requirements: (id: string) => ["opportunity", id, "requirements"] as const,
   capability: (id: string) => ["opportunity", id, "capability"] as const,
   bidPackage: (id: string) => ["opportunity", id, "package"] as const,
+  bidEmails: (id: string) => ["opportunity", id, "emails"] as const,
+  subcontractors: (id: string) => ["opportunity", id, "subcontractors"] as const,
+  subcontractorDocs: (id: string, subId: string) => ["opportunity", id, "subcontractors", subId, "documents"] as const,
+  subcontractorFiles: (id: string, subId: string) => ["opportunity", id, "subcontractors", subId, "files"] as const,
   counts: (p: PipelineParams) => ["counts", p] as const,
   facets: ["facets"] as const,
   postedDates: (p: PipelineParams) => ["posted-dates", p] as const,
@@ -280,6 +288,48 @@ export function bidPackageQuery(id: string) {
     staleTime: 15_000,
     refetchInterval: (q) =>
       q.state.data?.status === "building" || q.state.data?.plan_status === "building" ? 5000 : false,
+  });
+}
+
+export function bidEmailsQuery(id: string) {
+  return queryOptions({
+    queryKey: queryKeys.bidEmails(id),
+    queryFn: () => fetchBidEmails(id),
+    staleTime: 30_000,
+    refetchInterval: (q) => (q.state.data?.looking ? 3000 : false),
+  });
+}
+
+export function subcontractorsQuery(id: string) {
+  return queryOptions({
+    queryKey: queryKeys.subcontractors(id),
+    queryFn: () => fetchSubcontractors(id),
+    staleTime: 15_000,
+    // A new subcontractor's folder is made just after it is saved: look again until it is there.
+    refetchInterval: (q) =>
+      q.state.data?.some(
+        (s) =>
+          s.research === "running" ||
+          (!s.folder?.id && !s.folder_note && s.created_at && Date.now() - new Date(s.created_at).getTime() < 60_000),
+      )
+        ? 4000
+        : false,
+  });
+}
+
+export function subcontractorDocsQuery(id: string, subId: string) {
+  return queryOptions({
+    queryKey: queryKeys.subcontractorDocs(id, subId),
+    queryFn: () => fetchSubcontractorDocs(id, subId),
+    staleTime: 15_000,
+  });
+}
+
+export function subcontractorFilesQuery(id: string, subId: string) {
+  return queryOptions({
+    queryKey: queryKeys.subcontractorFiles(id, subId),
+    queryFn: () => fetchSubcontractorFiles(id, subId),
+    staleTime: 30_000,
   });
 }
 

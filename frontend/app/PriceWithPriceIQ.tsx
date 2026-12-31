@@ -51,6 +51,16 @@ export default function PriceWithPriceIQ({
 
   const p = item.pricing;
   const running = p?.status === "queued" || p?.status === "pricing";
+  if (item.pricing_hidden) {
+    return (
+      <div className="req-package">
+        <span>
+          {p?.status === "priced" ? <b>Draft price: {usd(p.total)}. </b> : running ? "This bid is being priced. " : ""}
+          The price breakdown and the price files are limited to the people your admin has named.
+        </span>
+      </div>
+    );
+  }
   if (!conn?.available) return null;
 
   return (
@@ -71,6 +81,11 @@ export default function PriceWithPriceIQ({
               : ""}
             Review the staffing and rates in PriceIQ before you use it.
             {p.file_note ? ` ${p.file_note}` : " The workbook is in this bid's Response folder."}
+            {p.subcontractors?.length
+              ? ` Each subcontractor has its own sheet (${p.subcontractors.join(", ")}): the price is still all yours until you move their share of the work to them in PriceIQ.`
+              : p.subcontractors_missed
+                ? " This bid's subcontractors are not in the price yet: add them in PriceIQ."
+                : ""}
           </>
         ) : p?.status === "failed" ? (
           p.error ?? "Couldn't price this bid."

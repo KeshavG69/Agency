@@ -13,6 +13,7 @@ import {
 } from "@/lib/data";
 import { bidPackageQuery, queryKeys } from "@/lib/queries";
 import { useToastStore } from "@/lib/stores/toastStore";
+import { useTeamGate } from "./TeamQuestion";
 
 /**
  * The bid's solution: what we offer, how, with whom and by when. It is the one plan every
@@ -114,6 +115,7 @@ let added = 0;
 
 export default function SolutionTab({ opp }: { opp: Opportunity }) {
   const toast = useToastStore((s) => s.push);
+  const teamGate = useTeamGate(opp); // the solution names the team, so the team is asked first
   const qc = useQueryClient();
   const q = useQuery(bidPackageQuery(opp.id));
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -160,7 +162,7 @@ export default function SolutionTab({ opp }: { opp: Opportunity }) {
                 ? pkg.plan_error
                 : "Decide what you offer before anything is written: the approach, the new ideas, the targets, the timeline, the team and the past contracts to cite. Collecct works it out from the solicitation and your library, and every document is then written from it."}
             </p>
-            <button className="btn primary" onClick={() => build.mutate(false)}>
+            <button className="btn primary" onClick={() => teamGate(() => build.mutate(false))}>
               {pkg?.plan_status === "failed" ? "Try again" : "Build the solution"}
             </button>
           </>

@@ -20,6 +20,17 @@ import {
   parseAsStringLiteral,
 } from "nuqs";
 
+/** The pipeline's five groups; the server decides which one an opportunity is in. */
+export const GROUP_KEYS = ["all", "live_bids", "live_rfis", "cso_ota_sbir", "idiq", "future"] as const;
+export const GROUP_LABELS: Record<(typeof GROUP_KEYS)[number], string> = {
+  all: "All",
+  live_bids: "Live bids",
+  live_rfis: "Live RFIs",
+  cso_ota_sbir: "CSO / OTA / SBIR",
+  idiq: "IDIQ",
+  future: "Future",
+};
+
 export const SOURCES = ["any", "manual", "sam.gov", "excel"] as const;
 export const VALUES = ["any", "lt1m", "1to10m", "gt10m"] as const;
 export const DUES = ["any", "7", "30", "90"] as const;
@@ -34,6 +45,8 @@ export const DUES = ["any", "7", "30", "90"] as const;
  */
 export const pipelineParsers = {
   status: parseAsString.withDefault("all"),
+  // Which of the five pipeline groups is open ("all" for none). In the URL, so Back returns to it.
+  group: parseAsStringLiteral(GROUP_KEYS).withDefault("all"),
   agency: parseAsNativeArrayOf(parseAsString).withDefault([]),
   naics: parseAsNativeArrayOf(parseAsString).withDefault([]),
   set_aside: parseAsNativeArrayOf(parseAsString).withDefault([]),
@@ -44,6 +57,7 @@ export const pipelineParsers = {
 
 export type PipelineParams = {
   status: string;
+  group: (typeof GROUP_KEYS)[number];
   agency: string[];
   naics: string[];
   set_aside: string[];
