@@ -1,5 +1,6 @@
 "use client";
 
+import { priorityName } from "@/lib/priority";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BidDecision, Opportunity, PipelineParams } from "@/lib/data";
@@ -262,7 +263,7 @@ function BoardColumn({
                   <span className={`bc-due ${due.tone}`}>{due.text}</span>
                   <span className="bc-pri" title="Priority score">
                     <span className="pri-dot" style={{ background: priColor(o.priority_score) }} />
-                    {o.priority_score != null ? o.priority_score : "—"}
+                    {priorityName(o.priority_score) ?? "—"}
                   </span>
                 </div>
                 {(busy || o.decision_overridden) && (

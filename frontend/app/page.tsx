@@ -78,9 +78,10 @@ import PriceIQSettings from "./PriceIQSettings";
 import { useBuildAlsoPrices, usePackageAutoStart } from "./PackageBuild";
 import SideNav from "./SideNav";
 import PipelineBoard from "./PipelineBoard";
-import RecordLayout, { RailCard, RailRow } from "./RecordLayout";
+import RecordLayout, { RailCard } from "./RecordLayout";
+import { priorityName } from "@/lib/priority";
 import Logo from "@/components/Logo";
-import { BidSteps, SubNav, useBidProgress } from "./BidSteps";
+import { BidSteps, useBidProgress } from "./BidSteps";
 import ContractsView from "./ContractsView";
 import UpcomingView from "./UpcomingView";
 import { OUTCOMES, type Outcome, contractForOpportunityQuery, setOpportunityOutcome } from "@/lib/contracts";
@@ -150,7 +151,7 @@ const priColor = (p?: number) =>
     ? "var(--line-strong)"
     : p >= 80
       ? "var(--bid)"
-      : p >= 50
+      : p >= 55
         ? "var(--watch)"
         : "var(--nobid)";
 
@@ -167,7 +168,7 @@ const priInk = (p?: number) =>
     ? "var(--muted)"
     : p >= 80
       ? "var(--bid-ink)"
-      : p >= 50
+      : p >= 55
         ? "var(--watch)"
         : "var(--nobid)";
 
@@ -1543,7 +1544,7 @@ function Console({ user }: { user: User }) {
                       </td>
                       <td className="col-pri num">
                         <span className="pri-dot" style={{ background: priColor(o.priority_score) }} />
-                        {o.priority_score != null ? o.priority_score : "—"}
+                        {priorityName(o.priority_score) ?? "—"}
                       </td>
                       <td className="col-source">
                         {o.source === "sam.gov" ? (
@@ -1923,7 +1924,7 @@ function CallPlanView() {
                 <div className="cp-metric">
                   {c.priority_score != null && (
                     <span className="pscore">
-                      P<b>{c.priority_score}</b>
+                      <b>{priorityName(c.priority_score)}</b> priority
                     </span>
                   )}
                   {c.response_deadline && (
@@ -2101,9 +2102,11 @@ function Detail({
         { key: "activity", label: "Activity", count: tasks.length || undefined },
       ],
     },
-    { key: "files", label: "Files", count: docs.length || undefined, views: [{ key: "documents", label: "Files" }] },
+    { key: "files", label: "Files", views: [{ key: "documents", label: "All files", count: docs.length || undefined }] },
   ];
-  const group = groups.find((g) => g.views.some((v) => v.key === tab)) ?? groups[0];
+  // The side buttons: every view is one click from the bid, grouped under a small heading.
+  // (They used to be four sections with tabs inside, which was one level too many.)
+  const sideItems = groups.flatMap((g) => g.views.map((v, i) => ({ ...v, heading: i === 0 ? g.label : undefined })));
   // The one step the bid is on now, said in a word next to its name.
   const phase = progress.sent ? "Sent" : progress.current?.label;
 
@@ -2112,9 +2115,9 @@ function Detail({
 
   return (
     <RecordLayout
-      sections={groups}
-      active={group.key}
-      onSelect={(k) => setTab((groups.find((g) => g.key === k) ?? groups[0]).views[0].key)}
+      sections={sideItems}
+      active={sideItems.some((v) => v.key === tab) ? tab : "info"}
+      onSelect={setTab}
       header={
         <div className="detail-head record-head">
           {/* A bid is a page now, so it has a way back that says where it goes. */}
@@ -2144,6 +2147,14 @@ function Detail({
                     <span>{opp.set_aside}</span>
                   </>
                 )}
+                {opp.response_deadline && (
+                  <>
+                    <span className="sep">·</span>
+                    <span className={`dh-due ${due.tone === "overdue" ? "danger" : due.tone === "soon" ? "warn" : ""}`}>
+                      Due {fmtDate(opp.response_deadline)}
+                    </span>
+                  </>
+                )}
                 {/* No verdict yet is the one state the Decision card can't express. */}
                 {!opp.bid_decision && (
                   <>
@@ -2155,8 +2166,8 @@ function Detail({
             </div>
             {opp.priority_score != null && (
               <div className="verdict-card">
-                <div className="vp" style={{ color: priInk(opp.priority_score) }}>
-                  {opp.priority_score}
+                <div className="vp word" style={{ color: priInk(opp.priority_score) }}>
+                  {priorityName(opp.priority_score)}
                 </div>
                 <div className="vl">Priority</div>
               </div>
@@ -2168,63 +2179,6 @@ function Detail({
       rail={
         <>
           <RailDocuments opp={opp} onAll={() => setTab("documents")} />
-          <RailCard title="Decision">
-            {/* Manual override of the Analyst's verdict. */}
-            <div className="rc-actions">
-              {(["Bid", "Watch", "No-Bid"] as BidDecision[]).map((d) => (
-                <button
-                  key={d}
-                  className={`dt-btn ${opp.bid_decision === d ? `on ${badgeClass(d)}` : ""}`}
-                  onClick={() => onSetDecision(d)}
-                  disabled={opp.bid_decision === d}
-                  title={`Mark as ${d}`}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
-            {opp.decision_overridden && <div className="rc-note">Set by hand, not by the Analyst.</div>}
-          </RailCard>
-
-          <OutcomeCard opp={opp} onSetOutcome={onSetOutcome} />
-
-          <RailCard title="Dates">
-            <RailRow
-              label="Response due"
-              value={opp.response_deadline ? fmtDate(opp.response_deadline) : "Not set"}
-              tone={due.tone === "overdue" ? "danger" : due.tone === "soon" ? "warn" : undefined}
-            />
-            {opp.response_deadline && <RailRow label="" value={due.text} tone="muted" />}
-            <RailRow label="Posted" value={opp.posted_date ? fmtDate(opp.posted_date) : undefined} />
-          </RailCard>
-
-          <RailCard title="At a glance">
-            <RailRow label="Est. value" value={opp.estimated_value ? money(opp.estimated_value) : undefined} />
-            <RailRow label="NAICS" value={opp.naics} mono />
-            <RailRow label="Set-aside" value={opp.set_aside} />
-            <RailRow label="Type" value={opp.opp_type} />
-            <RailRow label="Vehicle" value={opp.contract_vehicle} />
-          </RailCard>
-
-          {isAdmin && (
-            <RailCard title="Members">
-              <div className="rc-actions">
-                <button className="dt-btn" onClick={() => setAssignOpen(true)}>
-                  {assigned.length > 0 ? `Assigned · ${assigned.length}` : "Assign…"}
-                </button>
-              </div>
-              {assigned.length === 0 && <div className="rc-note">Unassigned, so open to everyone.</div>}
-            </RailCard>
-          )}
-          {assignOpen && (
-            <AssignModal
-              oppTitle={opp.title}
-              members={members}
-              assigned={assigned}
-              onSave={(ids) => onAssign(ids)}
-              onClose={() => setAssignOpen(false)}
-            />
-          )}
         </>
       }
       footer={
@@ -2356,8 +2310,53 @@ function Detail({
       }
     >
       <TeamQuestion opp={opp} onAdd={() => setTab("subcontractors")} />
-      <SubNav items={group.views} active={tab} onSelect={setTab} label={group.label} />
-      {tab === "info" && <InfoTab opp={opp} />}
+      {tab === "info" && (
+        <>
+          {/* The bid's standing, on its first page: the right side is kept for the documents. */}
+          <div className="bid-status">
+          <RailCard title="Decision">
+            {/* Manual override of the Analyst's verdict. */}
+            <div className="rc-actions">
+              {(["Bid", "Watch", "No-Bid"] as BidDecision[]).map((d) => (
+                <button
+                  key={d}
+                  className={`dt-btn ${opp.bid_decision === d ? `on ${badgeClass(d)}` : ""}`}
+                  onClick={() => onSetDecision(d)}
+                  disabled={opp.bid_decision === d}
+                  title={`Mark as ${d}`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+            {opp.decision_overridden && <div className="rc-note">Set by hand, not by the Analyst.</div>}
+          </RailCard>
+
+          <OutcomeCard opp={opp} onSetOutcome={onSetOutcome} />
+
+          {isAdmin && (
+            <RailCard title="Members">
+              <div className="rc-actions">
+                <button className="dt-btn" onClick={() => setAssignOpen(true)}>
+                  {assigned.length > 0 ? `Assigned · ${assigned.length}` : "Assign…"}
+                </button>
+              </div>
+              {assigned.length === 0 && <div className="rc-note">Unassigned, so open to everyone.</div>}
+            </RailCard>
+          )}
+          {assignOpen && (
+            <AssignModal
+              oppTitle={opp.title}
+              members={members}
+              assigned={assigned}
+              onSave={(ids) => onAssign(ids)}
+              onClose={() => setAssignOpen(false)}
+            />
+          )}
+          </div>
+          <InfoTab opp={opp} />
+        </>
+      )}
       {tab === "solution" && <SolutionTab opp={opp} />}
       {tab === "subcontractors" && <SubcontractorsTab opp={opp} />}
       {tab === "requirements" && <RequirementsTab opp={opp} />}
@@ -3056,7 +3055,7 @@ function ActivityTab({
   if (opp.posted_date) events.push({ t: "Opportunity posted", date: opp.posted_date });
   if (opp.analyzed_at)
     events.push({
-      t: `Analyst verdict: ${opp.bid_decision ?? "—"} (P${opp.priority_score ?? "—"})`,
+      t: `Analyst verdict: ${opp.bid_decision ?? "—"} (${priorityName(opp.priority_score) ? `${priorityName(opp.priority_score)} priority` : "no priority yet"})`,
       date: opp.analyzed_at,
       s: opp.analyst_rationale,
     });
