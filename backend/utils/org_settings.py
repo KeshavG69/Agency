@@ -42,6 +42,8 @@ def org_settings(organization_id: str) -> dict:
         "upcoming_weekly": {"enabled": weekly.get("enabled") is True},
         "task_flow": flow if flow in TASK_FLOWS else "capture",
         "download_allowed": list(s.get("download_allowed") or []),
+        # Who sees a bid's pricing besides every admin (utils/pricing_view.py).
+        "pricing_allowed": list(s.get("pricing_allowed") or []),
     }
 
 

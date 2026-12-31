@@ -80,6 +80,8 @@ export interface RiskFactor {
 }
 
 export interface Opportunity {
+  /** A person said this bid has no subcontractors. Unset means nobody has been asked yet. */
+  team_solo?: boolean;
   id: string;
   title: string;
   agency?: string;
@@ -264,6 +266,7 @@ export interface PipelineParams {
   due?: string; // "any" | "7" | "30" | "90"
   q?: string;
   postedDate?: string | null;
+  group?: string; // "all" | one of the five pipeline groups
 }
 
 function pipelineQuery(p: PipelineParams): URLSearchParams {
@@ -277,6 +280,7 @@ function pipelineQuery(p: PipelineParams): URLSearchParams {
   if (p.due && p.due !== "any") qs.set("due", p.due);
   if (p.q && p.q.trim()) qs.set("q", p.q.trim());
   if (p.postedDate) qs.set("posted_date", p.postedDate);
+  if (p.group && p.group !== "all") qs.set("group", p.group);
   return qs;
 }
 
@@ -288,6 +292,8 @@ export interface OpportunityPage {
   // Present unless the caller asked for withCounts: false — see fetchOpportunityPage.
   counts?: Record<string, number>;
   in_flight?: number;
+  /** How many opportunities are in each pipeline group, for the current search and filters. */
+  groups?: Record<string, number> | null;
 }
 export async function fetchOpportunityPage(
   p: PipelineParams & { offset?: number; limit?: number; withCounts?: boolean },
@@ -305,7 +311,7 @@ export async function fetchOpportunityPage(
 
 export async function fetchOpportunityCounts(
   p: PipelineParams,
-): Promise<{ counts: Record<string, number>; in_flight: number }> {
+): Promise<{ counts: Record<string, number>; in_flight: number; groups?: Record<string, number> }> {
   const { data } = await apiClient.get(`/api/opportunities/counts?${pipelineQuery(p).toString()}`);
   return data;
 }
@@ -548,6 +554,8 @@ export interface RequirementItem {
   writer_notes?: { text: string; by?: string; at?: string }[]; // what people told the writer
   files: { id: string; title: string; size?: number; generated?: boolean; edit_url?: string | null }[];
   added_by_person?: boolean;
+  /** The server left this line's price detail and files out: this person may not see pricing. */
+  pricing_hidden?: boolean;
   // A pricing line priced with PriceIQ: where the run stands, then the draft price it returned.
   pricing?: {
     status?: "queued" | "pricing" | "priced" | "failed";
@@ -559,6 +567,10 @@ export interface RequirementItem {
     estimated_staffing?: number;
     review_url?: string | null;
     file_note?: string | null;
+    /** The subcontractors PriceIQ gave a sheet to, by name. */
+    subcontractors?: string[] | null;
+    /** The bid has subcontractors but this PriceIQ could not take them. */
+    subcontractors_missed?: boolean;
     priced_at?: string;
   };
   replaced_by_package?: boolean; // the package wrote this as separate sections: set aside, not counted
@@ -749,6 +761,117 @@ export async function saveSolution(id: string, plan: Record<string, unknown>): P
   return data;
 }
 
+/** A mail from the signed-in person's own mailbox that belongs to a bid. */
+export interface BidEmail {
+  message_id: string;
+  sender_email?: string | null;
+  sender_name?: string | null;
+  recipients?: string[];
+  subject: string;
+  snippet: string;
+  received_at?: string | null;
+  web_link?: string | null;
+  reason: "number" | "thread" | "contact" | "subcontractor";
+  sure: boolean;
+  subcontractor_id?: string | null;
+}
+export interface BidEmails { emails: BidEmail[]; looking: boolean; looked_at?: string | null; note?: string | null; connected: boolean }
+const mailUrl = (id: string) => `/api/opportunities/${id}/emails`;
+export async function fetchBidEmails(id: string): Promise<BidEmails> {
+  const { data } = await apiClient.get(mailUrl(id));
+  return data;
+}
+export async function findBidEmails(id: string): Promise<BidEmails> {
+  const { data } = await apiClient.post(`${mailUrl(id)}/find`);
+  return data;
+}
+export async function removeBidEmail(id: string, messageId: string): Promise<void> {
+  await apiClient.post(`${mailUrl(id)}/remove`, { message_id: messageId });
+}
+export async function keepBidEmail(id: string, messageId: string): Promise<void> {
+  await apiClient.post(`${mailUrl(id)}/keep`, { message_id: messageId });
+}
+
+export type AgreementStatus = "not_started" | "sent" | "in_review" | "signed";
+export interface SubRole { title: string; people: number }
+/** A company teaming with us on a bid. Typed in by a person; nothing here is proven by the library. */
+export interface Subcontractor {
+  id: string;
+  name: string;
+  work: string;
+  contact_name: string;
+  contact_email: string;
+  roles: SubRole[];
+  agreement: AgreementStatus;
+  notes: string;
+  folder?: { id?: string; web_url?: string; name?: string } | null;
+  folder_note?: string | null;
+  created_at?: string;
+  /** Their SAM.gov Unique Entity ID: what says which registered company this is. */
+  uei?: string;
+  /** Their SAM.gov registration, once it is known which company they are. */
+  sam?: { legal_business_name?: string; uei?: string; cage_code?: string; registration_status?: string;
+          business_types?: string[]; naics?: string[]; physical_address?: { city?: string; state?: string } } | null;
+  /** Companies SAM.gov has under this name, for a person to pick the right one from. */
+  sam_matches?: { uei: string; legal_business_name?: string; cage_code?: string; city?: string; state?: string }[];
+  sam_note?: string | null;
+  /** Prime contracts the government awarded them (USAspending). */
+  awards?: { award_id?: string; agency?: string; sub_agency?: string; obligated?: number; start_date?: string; end_date?: string; description?: string; url?: string }[];
+  /** What their own uploaded files say; every fact was checked against the file it names. */
+  profile?: { summary?: string; facts: { kind: string; text: string; file: string; quote: string; verified: boolean }[] } | null;
+  profile_dropped?: number;
+  research?: "running" | "done" | "failed" | null;
+  researched_at?: string | null;
+  research_note?: string | null;
+}
+/** A file a person uploaded for a subcontractor. */
+export interface SubDocument { item_id: string; name: string; size?: number; url?: string | null; chars?: number; read_note?: string | null }
+export type SubcontractorInput = Partial<Pick<Subcontractor, "name" | "work" | "contact_name" | "contact_email" | "roles" | "agreement" | "notes" | "uei">>;
+const subUrl = (id: string) => `/api/opportunities/${id}/subcontractors`;
+export async function fetchSubcontractors(id: string): Promise<Subcontractor[]> {
+  const { data } = await apiClient.get(subUrl(id));
+  return data.subcontractors ?? [];
+}
+export async function addSubcontractor(id: string, body: SubcontractorInput): Promise<Subcontractor> {
+  const { data } = await apiClient.post(subUrl(id), body);
+  return data;
+}
+export async function editSubcontractor(id: string, subId: string, body: SubcontractorInput): Promise<Subcontractor> {
+  const { data } = await apiClient.patch(`${subUrl(id)}/${subId}`, body);
+  return data;
+}
+export async function removeSubcontractor(id: string, subId: string): Promise<void> {
+  await apiClient.delete(`${subUrl(id)}/${subId}`);
+}
+export async function retrySubcontractorFolder(id: string, subId: string): Promise<Subcontractor> {
+  const { data } = await apiClient.post(`${subUrl(id)}/${subId}/folder`);
+  return data;
+}
+/** Puts the subcontractor's own documents in its folder in the company's storage, then reads them. */
+export async function uploadSubcontractorDocs(id: string, subId: string, files: File[]): Promise<{ saved: string[]; refused: string[] }> {
+  const form = new FormData();
+  files.forEach((f) => form.append("files", f));
+  const { data } = await apiClient.post(`${subUrl(id)}/${subId}/documents`, form);
+  return data;
+}
+export async function fetchSubcontractorDocs(id: string, subId: string): Promise<SubDocument[]> {
+  const { data } = await apiClient.get(`${subUrl(id)}/${subId}/documents`);
+  return data.documents ?? [];
+}
+/** Looks the company up again and reads its files again. */
+export async function researchSubcontractor(id: string, subId: string): Promise<Subcontractor> {
+  const { data } = await apiClient.post(`${subUrl(id)}/${subId}/research`);
+  return data;
+}
+/** The answer to "are you teaming with anyone on this bid?" when it is no (or, with false, takes it back). */
+export async function answerTeam(id: string, solo: boolean): Promise<void> {
+  await apiClient.post(`${subUrl(id)}/answer`, { solo });
+}
+export async function fetchSubcontractorFiles(id: string, subId: string): Promise<{ folder: Subcontractor["folder"]; files: SharePointFile[]; note?: string | null }> {
+  const { data } = await apiClient.get(`${subUrl(id)}/${subId}/files`);
+  return data;
+}
+
 const capUrl = (id: string) => `/api/opportunities/${id}/capability`;
 export async function fetchCapability(id: string): Promise<CapabilityMatrix> {
   const { data } = await apiClient.get(capUrl(id));
@@ -769,6 +892,8 @@ export async function fetchRequirements(id: string): Promise<ProposalRequirement
 /** What this person can do with the bid's files, and where they live. */
 export interface BidAccess {
   can_download: boolean;
+  /** May see the rate build-up, the price files and PriceIQ; everyone sees the total. */
+  can_see_pricing?: boolean;
   sharepoint_connected: boolean; // true for either storage
   storage_name?: string | null; // "SharePoint" or "Google Drive"
   folder_url?: string | null;

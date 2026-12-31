@@ -16,6 +16,7 @@ import tasks.action_plan_tasks  # noqa: E402,F401
 import tasks.agent_tasks  # noqa: E402,F401
 import tasks.analyst_tasks  # noqa: E402,F401
 import tasks.backfill_tasks  # noqa: E402,F401
+import tasks.bid_mail_tasks  # noqa: E402,F401
 import tasks.capability_tasks  # noqa: E402,F401
 import tasks.package_tasks  # noqa: E402,F401
 import tasks.pricing_tasks  # noqa: E402,F401
@@ -35,6 +36,7 @@ import tasks.resync_tasks  # noqa: E402,F401
 import tasks.sam_radar_tasks  # noqa: E402,F401
 import tasks.sam_document_tasks  # noqa: E402,F401
 import tasks.sharepoint_tasks  # noqa: E402,F401
+import tasks.subcontractor_tasks  # noqa: E402,F401
 import tasks.upcoming_tasks  # noqa: E402,F401
 
 celery_app.autodiscover_tasks(packages=["tasks"], force=True)

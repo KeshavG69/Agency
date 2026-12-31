@@ -195,11 +195,13 @@ def _list_filters(
     due: int | None = Query(None),
     q: str | None = Query(None),
     posted_date: str | None = Query(None),
+    group: str | None = Query(None),
 ) -> dict:
     """The shared pipeline filter/search/calendar params, mapped to crm_store kwargs."""
     return {
         "status": status, "agencies": agency, "naics": naics, "set_asides": set_aside,
         "source": source, "value_bucket": value, "due_days": due, "q": q, "posted_date": posted_date,
+        "group": group,
     }
 
 
@@ -234,6 +236,7 @@ def list_opportunities_page(
     )
     body = {"items": items, "total": total, "offset": offset, "limit": limit}
     if counts is not None:
+        body["groups"] = counts.pop("groups", None)
         body["counts"] = counts
         body["in_flight"] = counts.get("ingesting", 0) + counts.get("processing", 0)
     return body
@@ -254,7 +257,8 @@ def opportunity_counts(
     org, viewer, is_admin = _org_scope(current_user)
     crm = get_crm_store()
     counts = crm.status_counts(org, viewer_id=viewer, is_admin=is_admin, **filters)
-    return {"counts": counts, "in_flight": counts.get("ingesting", 0) + counts.get("processing", 0)}
+    return {"counts": counts, "in_flight": counts.get("ingesting", 0) + counts.get("processing", 0),
+            "groups": crm.group_counts(org, viewer_id=viewer, is_admin=is_admin, **filters)}
 
 
 # The dropdown options are a `distinct()` across the whole org. They were recomputed on
@@ -420,6 +424,11 @@ def sharepoint_files(opportunity_id: str, current_user: dict = Depends(get_curre
     except Exception as exc:  # noqa: BLE001 — surface as empty, don't 500 the detail view
         logger.warning("Live SharePoint listing failed for opp %s: %s", opportunity_id, exc)
         return {"connected": True, "folder": folder, "files": [], "error": "Couldn't read this folder just now."}
+    from utils.pricing_view import can_see_pricing, price_documents
+
+    if not can_see_pricing(current_user):
+        _, hidden = price_documents(org, opportunity_id)
+        files = [f for f in files if f.get("id") not in hidden]
     return {"connected": True, "folder": folder, "files": files}
 
 
@@ -700,4 +709,9 @@ def get_opportunity_detail(
         assigned = opp.get("assigned_to") or []
         if assigned and str(current_user["_id"]) not in assigned:
             raise HTTPException(status_code=404, detail="Opportunity not found")
+    from utils.pricing_view import can_see_pricing, price_documents
+
+    if not can_see_pricing(current_user):
+        hidden, _ = price_documents(org, opportunity_id)
+        opp["documents"] = [d for d in opp.get("documents") or [] if str(d.get("id")) not in hidden]
     return opp

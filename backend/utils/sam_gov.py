@@ -120,6 +120,38 @@ def invalidate_entity(uei: str) -> None:
         logger.warning("redis delete failed: %s", exc)
 
 
+def search_entities(name: str, limit: int = 5) -> list[dict]:
+    """Companies registered on SAM.gov whose legal name matches `name`, for a person to pick the
+    right one from: [{uei, legal_business_name, cage_code, city, state, registration_status}].
+    Two companies can share a name, so a name alone never settles which one it is. Raises
+    RuntimeError when there is no API key or SAM.gov cannot be reached."""
+    name = (name or "").strip()
+    if not name:
+        return []
+    if not settings.SAM_GOV_API_KEY:
+        raise RuntimeError("SAM_GOV_API_KEY is not configured.")
+    url = f"{settings.SAM_GOV_BASE_URL}/entity-information/v3/entities"
+    params = {"legalBusinessName": name, "registrationStatus": "A", "includeSections": "entityRegistration,coreData"}
+    try:
+        resp = httpx.get(url, params=params, headers=_key_header(), timeout=20.0)
+        resp.raise_for_status()
+        records = resp.json().get("entityData") or []
+    except Exception as exc:  # noqa: BLE001
+        reason = _safe_error(exc)
+        logger.warning("SAM.gov name search failed: %s", reason)
+        raise RuntimeError(reason) from None
+    out = []
+    for e in records[:limit]:
+        reg = e.get("entityRegistration") or {}
+        addr = (e.get("coreData") or {}).get("physicalAddress") or {}
+        if reg.get("ueiSAM"):
+            out.append({"uei": reg["ueiSAM"], "legal_business_name": reg.get("legalBusinessName"),
+                        "cage_code": reg.get("cageCode"), "city": addr.get("city"),
+                        "state": addr.get("stateOrProvinceCode"),
+                        "registration_status": reg.get("registrationStatus")})
+    return out
+
+
 def fetch_entity(uei: str) -> dict | None:
     """Look up one entity by UEI. Returns normalized company details, or None if not
     found. Raises RuntimeError if no API key is configured or the request fails."""

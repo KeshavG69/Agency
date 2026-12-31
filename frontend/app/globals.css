@@ -708,7 +708,7 @@
   margin: 18px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0;
 }
 .bid-steps .bs { position: relative; min-width: 0; }
@@ -1610,3 +1610,75 @@ body:has(.detail.open) .filterbar { display: none; }
 .pu-more { margin: 12px 0 4px; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .pu-more:hover { color: var(--ink); }
 .sec-title.sec-row .mini-btn { font-weight: 500; }
+
+/* Subcontractors on a bid: one tab per company. */
+.subc-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.subc-tab {
+  padding: 6px 12px; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer;
+  background: transparent; border: 1px solid var(--line); border-radius: 5px;
+}
+.subc-tab:hover { color: var(--ink); border-color: var(--muted); }
+.subc-tab.on { color: var(--ink); font-weight: 600; background: var(--surface-2); border-color: var(--muted); }
+.subc-tab:focus-visible { outline: 2px solid var(--bid-ink); outline-offset: 1px; }
+.subc-form { display: flex; flex-direction: column; gap: 12px; }
+.subc-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.subc-count { width: 72px; flex: none; }
+.subc-card { display: flex; flex-direction: column; gap: 14px; }
+.subc-name { font-size: 16px; font-weight: 600; color: var(--ink); margin: 0; }
+.subc-agreement { max-width: 220px; }
+.subc-facts { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.subc-facts dt { color: var(--muted); }
+.subc-facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.subc-files-title { margin: 0; }
+.subc-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.subc-files li { display: flex; justify-content: space-between; gap: 12px; }
+
+/* A bid's emails. */
+.bmail-intro { margin: 0; flex: 1; min-width: 220px; }
+.bmail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bmail-row { display: flex; flex-direction: column; gap: 3px; padding: 11px 0; border-top: 1px solid var(--line); }
+.bmail-top { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.bmail-from { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.bmail-subject { font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+a.bmail-subject:hover { text-decoration: underline; }
+.bmail-snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bmail-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 3px; font-size: 12.5px; }
+.bmail-check { color: var(--watch); }
+
+/* The pipeline's five groups. */
+.pipe-groups { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.pipe-group {
+  display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; font: inherit; font-size: 13.5px;
+  color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+}
+.pipe-group:hover { color: var(--ink); background: var(--surface-2); }
+.pipe-group.on { color: var(--ink); font-weight: 600; background: var(--surface-2); border-color: var(--line); }
+.pipe-group:focus-visible { outline: 2px solid var(--bid-ink); outline-offset: 1px; }
+.pipe-group .c { font-size: 12px; font-weight: 500; color: var(--muted); }
+
+/* The bid page, simpler: the phase beside the title, the documents always on the right. */
+.phase-pill {
+  display: inline-block; vertical-align: middle; margin-left: 12px; padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--bid-ink);
+  background: color-mix(in srgb, var(--bid-ink) 12%, transparent); white-space: nowrap;
+}
+.record-head h1 { letter-spacing: -0.02em; line-height: 1.15; }
+.rdocs { display: flex; flex-direction: column; gap: 12px; }
+.rdocs-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rdocs-folder { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.rdocs-file { font-size: 12.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+a.rdocs-file:hover { text-decoration: underline; }
+.rdocs-more, .rdocs-all { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.rdocs-more { font-size: 12px; color: var(--muted); }
+.rdocs-more:hover { color: var(--ink); }
+.rdocs-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+/* A press answers at once, the way a physical button does. */
+.record .btn:active:not(:disabled), .record .mini-btn:active:not(:disabled), .record .rn-item:active,
+.pipe-group:active, .subc-tab:active { transform: scale(0.97); }
+.record .btn, .record .mini-btn, .record .rn-item, .pipe-group, .subc-tab { transition: transform 100ms ease-out, background-color 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .record .btn, .record .mini-btn, .record .rn-item, .pipe-group, .subc-tab { transition: none; }
+  .record .btn:active, .record .mini-btn:active, .record .rn-item:active, .pipe-group:active, .subc-tab:active { transform: none; }
+}
+.subc-known { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+.subc-uei { max-width: 220px; text-transform: uppercase; }

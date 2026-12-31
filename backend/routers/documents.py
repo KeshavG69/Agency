@@ -51,6 +51,12 @@ def fresh_document_url(
     opp = crm.get_opportunity(doc.get("opportunity_id", ""), str(current_user["organization_id"]))
     if opp is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    from utils.pricing_view import NO_ACCESS, can_see_pricing, price_documents
+
+    if not can_see_pricing(current_user):
+        hidden, _ = price_documents(str(current_user["organization_id"]), doc.get("opportunity_id"))
+        if document_id in hidden:
+            raise HTTPException(status_code=403, detail=NO_ACCESS)
     # A file that lives only in SharePoint has a permanent link of its own.
     if doc.get("sharepoint_url") and not doc.get("object_key"):
         return {"url": doc["sharepoint_url"]}

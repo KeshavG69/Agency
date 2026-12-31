@@ -44,6 +44,8 @@ export interface OrgWorkflow {
   upcoming_weekly: { enabled: boolean };
   task_flow: TaskFlow;
   download_allowed: string[];
+  /** Emails that may see a bid's pricing, besides every admin. */
+  pricing_allowed?: string[];
   suggested_vehicles: string[];
 }
 
@@ -71,6 +73,7 @@ export const organizationsApi = {
       upcoming_weekly?: { enabled?: boolean };
       task_flow?: TaskFlow;
       download_allowed?: string[];
+      pricing_allowed?: string[];
     }
   ): Promise<Organization> => {
     const response = await apiClient.patch<Organization>('/api/organizations/me', payload);

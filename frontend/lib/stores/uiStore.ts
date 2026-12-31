@@ -21,7 +21,7 @@ export type ViewKey =
   | "contacts"
   | "documents"
   | "org";
-export type TabKey = "info" | "solution" | "requirements" | "scorecard" | "capability" | "contacts" | "documents" | "activity" | "agent";
+export type TabKey = "info" | "solution" | "subcontractors" | "requirements" | "scorecard" | "capability" | "contacts" | "emails" | "documents" | "activity" | "agent";
 
 interface UiStore {
   // Which top-bar section is showing. The animated swap (switchView) is still the caller's
@@ -50,6 +50,13 @@ interface UiStore {
   // The sheet's footer button sets it and opens that tab; the tab's build bar consumes it.
   buildPackageFor: string | null;
   setBuildPackageFor: (id: string | null) => void;
+  /** "Are you teaming with anyone?" is being asked for this bid; `then` runs once it is answered no. */
+  teamAsk: { oppId: string; then: () => void } | null;
+  setTeamAsk: (ask: { oppId: string; then: () => void } | null) => void;
+  /** Answers given in this visit, by bid: the bid page holds its record in state, so a saved
+      answer would not show until the bid was opened again. */
+  teamSolo: Record<string, boolean>;
+  setTeamSolo: (oppId: string, solo: boolean) => void;
 
   // The contract open in the Contracts view (null = the list). Here, not local state, so a
   // won bid's page can send you straight to its contract.
@@ -90,6 +97,8 @@ const INITIAL = {
   detailWidth: null,
   prepCallFor: null,
   buildPackageFor: null,
+  teamAsk: null,
+  teamSolo: {},
   openContractId: null,
   openPursuitKey: null,
   spPickerOpen: false,
@@ -109,6 +118,8 @@ export const useUiStore = create<UiStore>((set) => ({
 
   setPrepCallFor: (prepCallFor) => set({ prepCallFor }),
   setBuildPackageFor: (buildPackageFor) => set({ buildPackageFor }),
+  setTeamAsk: (teamAsk) => set({ teamAsk }),
+  setTeamSolo: (oppId, solo) => set((s) => ({ teamSolo: { ...s.teamSolo, [oppId]: solo } })),
   setOpenContractId: (openContractId) => set({ openContractId }),
   setOpenPursuitKey: (openPursuitKey) => set({ openPursuitKey }),
 

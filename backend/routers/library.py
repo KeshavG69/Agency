@@ -115,10 +115,13 @@ def list_documents(category: str | None = None, status: str | None = None,
                    current_user: dict = Depends(get_current_user)) -> dict:
     org, email = _scope(current_user)
     store = get_library_store()
-    return {
-        "documents": store.list(org, email=email, category=category, status=status),
-        "counts": store.counts(org, email=email),
-    }
+    docs = store.list(org, email=email, category=category, status=status)
+    from utils.pricing_view import can_see_pricing, price_documents
+
+    if not can_see_pricing(current_user):
+        _, hidden = price_documents(org)
+        docs = [d for d in docs if d.get("item_id") not in hidden]
+    return {"documents": docs, "counts": store.counts(org, email=email)}
 
 
 @router.get("/documents/{item_id}")
@@ -126,6 +129,10 @@ def get_document(item_id: str, current_user: dict = Depends(get_current_user)) -
     org, email = _scope(current_user)
     row = get_library_store().get(org, item_id, email=email)
     if not row:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    from utils.pricing_view import can_see_pricing, price_documents
+
+    if not can_see_pricing(current_user) and item_id in price_documents(org)[1]:
         raise HTTPException(status_code=404, detail="Document not found.")
     return row
 

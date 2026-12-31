@@ -76,7 +76,7 @@ SLIM_PROJECTION: dict[str, int] = {f: 1 for f in (
     "analyzed_at", "capture_approved", "captured_at", "capture_error", "ingesting", "ingest_error",
     "assigned_to", "contacts_searched_at", "outreach_drafted_at", "poc_name", "poc_email",
     "organization_id", "contract_vehicle", "sin", "requirements_status", "requirements_done",
-    "requirements_total",
+    "requirements_total", "team_solo",
 )}
 
 
@@ -560,6 +560,15 @@ class CRMStore:
         )
         return res.matched_count > 0
 
+    def set_team_solo(self, opportunity_id: str, organization_id: str, solo: bool, by_email: str | None) -> bool:
+        """A person's answer to "are you teaming with anyone on this bid?" when it is no. A bid
+        with subcontractors has answered by having them; this is the other answer."""
+        res = self.opps.update_one(
+            {"_id": ObjectId(opportunity_id), "organization_id": organization_id},
+            {"$set": {"team_solo": bool(solo), "team_solo_by": by_email, "team_solo_at": _utc_now()}},
+        )
+        return res.matched_count > 0
+
     def set_read_deadline(self, opportunity_id: str, organization_id: str, day: str) -> bool:
         """Fill the deadline from the solicitation. A date a person typed is never replaced; one
         filled this way follows a later amendment. True if the deadline changed."""
@@ -834,7 +843,7 @@ class CRMStore:
         status: str | None = None, agencies: list[str] | None = None, naics: list[str] | None = None,
         set_asides: list[str] | None = None, source: str | None = None,
         value_bucket: str | None = None, due_days: int | None = None,
-        q: str | None = None, posted_date: str | None = None,
+        q: str | None = None, posted_date: str | None = None, group: str | None = None,
     ) -> dict:
         """Compose the full org-scoped, RBAC-aware, filtered Mongo query. Every filtering read
         (list page, counts base, facet dates) goes through this so counts and rows always agree.
@@ -843,6 +852,11 @@ class CRMStore:
         sc = self._status_clause(status) if status and status != "all" else None
         if sc:
             clauses.append(sc)
+        from utils.pipeline_groups import group_clause
+
+        gc = group_clause(group)
+        if gc:
+            clauses.append(gc)
         if agencies:
             clauses.append({"agency": {"$in": agencies}})
         if naics:
@@ -918,8 +932,12 @@ class CRMStore:
         calls = [_rows, lambda: self.opps.count_documents(q)]
         if with_counts:
             calls.append(lambda: self.status_counts(organization_id, viewer_id, is_admin, **filters))
+            calls.append(lambda: self.group_counts(organization_id, viewer_id, is_admin, **filters))
         rows, total, *rest = together(*calls)
         counts = rest[0] if rest else None
+        if counts is not None:
+            # Carried inside the counts so every caller that already passes them on has them.
+            counts = {**counts, "groups": rest[1]}
         return rows, total, counts
 
     def status_counts(
@@ -935,6 +953,20 @@ class CRMStore:
         res = list(self.opps.aggregate([{"$match": base}, {"$facet": facets}]))
         row = res[0] if res else {}
         return {k: (v[0]["n"] if v else 0) for k, v in row.items()}
+
+    def group_counts(
+        self, organization_id: str, viewer_id: str | None = None, is_admin: bool = True, **filters,
+    ) -> dict[str, int]:
+        """How many opportunities are in each pipeline group (utils/pipeline_groups.py), for the
+        current search and filters but whichever group is open. One aggregation."""
+        from utils.pipeline_groups import GROUPS, group_clause
+
+        filters.pop("group", None)
+        base = self._filter_query(organization_id, viewer_id, is_admin, **filters)
+        facets = {g: [{"$match": group_clause(g)}, {"$count": "n"}] for g in GROUPS}
+        res = list(self.opps.aggregate([{"$match": base}, {"$facet": facets}]))
+        row = res[0] if res else {}
+        return {g: (row[g][0]["n"] if row.get(g) else 0) for g in GROUPS}
 
     def facet_values(
         self, organization_id: str, viewer_id: str | None = None, is_admin: bool = True,
@@ -1245,6 +1277,22 @@ class CRMStore:
                 if (c.get("email") or "").strip().lower() == sender:
                     return _serialize(opp)
         return None
+
+    def bids_for_mail(self, organization_id: str, also: list[str] | None = None) -> list[dict]:
+        """The bids a mail could belong to: every one we decided to bid, and any other a person
+        put a subcontractor on (`also`, their ids). Only what matching reads."""
+        ids = []
+        for i in also or []:
+            try:
+                ids.append(ObjectId(i))
+            except Exception:  # noqa: BLE001
+                continue
+        which = [{"bid_decision": "Bid"}, *([{"_id": {"$in": ids}}] if ids else [])]
+        cursor = self.opps.find(
+            {"organization_id": organization_id, "$or": which},
+            {"recommended_contacts.email": 1, "poc_email": 1, "title": 1, "solicitation_number": 1},
+        ).batch_size(_ONE_BATCH)
+        return [_serialize(o) for o in cursor]
 
     def create_mail_triage_card(
         self, organization_id: str, employee_email: str, opportunity_id: str,

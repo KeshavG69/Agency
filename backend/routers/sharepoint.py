@@ -27,6 +27,13 @@ def sharepoint_graph(files: int = 0, current_user: dict = Depends(get_current_us
         logger.exception("routers/sharepoint.py: request failed")  # real error stays in the server log, never in the response
         raise HTTPException(status_code=500, detail="The SharePoint map is unavailable right now. Please try again.")
 
+    from utils.pricing_view import can_see_pricing, price_documents
+
+    if files and not can_see_pricing(current_user):
+        _, hidden = price_documents(org_id)
+        keep = {n["id"] for n in g["nodes"] if n["id"] not in hidden}
+        g["nodes"] = [n for n in g["nodes"] if n["id"] in keep]
+        g["edges"] = [e for e in g["edges"] if e["source"] in keep and e["target"] in keep]
     if not files:
         keep = {n["id"] for n in g["nodes"] if n["type"] != "file"}
         g["nodes"] = [n for n in g["nodes"] if n["id"] in keep]

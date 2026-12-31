@@ -240,7 +240,15 @@ def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> 
             # The workbook is part of PriceIQ's advanced analysis, which is paid for separately
             # (the person saw both charges as one total before starting). Bought here, once.
             note("Running PriceIQ's advanced analysis")
-            fields["advanced"] = priceiq.advanced(organization_id, proposal_id)
+            from client.subcontractor_store import get_subcontractor_store
+
+            team = [s["name"] for s in get_subcontractor_store().list(organization_id, opportunity_id)]
+            bought = priceiq.advanced_result(organization_id, proposal_id, team)
+            fields["advanced"] = bought["ok"]
+            # What the workbook was given, so the screen can say each has a sheet waiting for its
+            # work, or that this PriceIQ could not take them.
+            fields["subcontractors"] = bought["subcontractors"]
+            fields["subcontractors_missed"] = bool(team) and not bought["subcontractors"]
             book = priceiq.workbook(organization_id, proposal_id)
             row = store.get(organization_id, opportunity_id) or {}
             item = line() or item

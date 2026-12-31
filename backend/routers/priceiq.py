@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth.dependencies import get_current_user, require_admin
+from utils.pricing_view import guarded, need_pricing
 from client import priceiq
 from client.crm_store import get_crm_store
 from client.requirements_store import get_requirements_store
@@ -69,9 +70,11 @@ def quote(opportunity_id: str, current_user: dict = Depends(get_current_user)) -
 
 
 @router.post("/api/opportunities/{opportunity_id}/requirements/items/{item_id}/price")
+@guarded
 def price(opportunity_id: str, item_id: str, current_user: dict = Depends(get_current_user)) -> dict:
     """Price this bid with PriceIQ. The person has seen the cost (quote) and confirmed."""
     org = _scope(opportunity_id, current_user)
+    need_pricing(current_user)
     store = get_requirements_store()
     row = store.get(org, opportunity_id) or {}
     item = next((i for i in row.get("items") or [] if i.get("id") == item_id), None)

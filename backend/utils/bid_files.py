@@ -47,6 +47,27 @@ def bid_folder(organization_id: str, opportunity_id: str) -> dict:
     return pointer
 
 
+SUBCONTRACTORS = "Subcontractors"
+
+
+def subcontractor_folder(organization_id: str, opportunity_id: str, name: str) -> dict:
+    """The subcontractor's own folder inside the bid's Subcontractors folder, both made on first
+    use. Nothing is ever renamed or deleted here: a folder may hold a signed agreement."""
+    folder = bid_folder(organization_id, opportunity_id)
+    try:
+        subs = (folder.get("subfolders") or {}).get(SUBCONTRACTORS)
+        if not (subs or {}).get("id"):
+            made = file_store.ensure_child_folder(organization_id, folder, folder["folder_id"],
+                                                  folder["name"], SUBCONTRACTORS)
+            subs = {"id": made["id"], "web_url": made["web_url"]}
+            folder = {**folder, "subfolders": {**(folder.get("subfolders") or {}), SUBCONTRACTORS: subs}}
+            get_crm_store().set_sharepoint_folder(opportunity_id, organization_id, folder)
+        return file_store.ensure_child_folder(organization_id, folder, subs["id"],
+                                              f"{folder['name']}/{SUBCONTRACTORS}", name)
+    except SharePointWriteError as exc:
+        raise NoSharePoint(_refused(exc)) from exc
+
+
 def _refused(exc: Exception) -> str:
     if "403" in str(exc):
         return "Your file storage refused the write. An admin needs to reconnect it with write access."

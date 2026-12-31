@@ -61,6 +61,10 @@ async def composio_webhook(
             from tasks.mail_triage_tasks import process_outlook_message_task
 
             process_outlook_message_task.delay(employee_email, message_id)
+            # The same mail, for the Emails tab of whichever bid it belongs to.
+            from tasks.bid_mail_tasks import link_outlook_message_task
+
+            link_outlook_message_task.delay(employee_email, message_id)
         else:
             logger.warning("OUTLOOK_MESSAGE_TRIGGER event missing user_id/message id: %s", event)
     # else: some other/future trigger type landed here — acknowledged, no handler yet.

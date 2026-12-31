@@ -109,6 +109,8 @@ class OrgUpdateRequest(BaseModel):
     task_flow: str | None = None
     # Emails that may download the final files, besides every admin.
     download_allowed: str | list[str] | None = None
+    # Emails that may see a bid's pricing, besides every admin (utils/pricing_view.py).
+    pricing_allowed: str | list[str] | None = None
     # How the company writes, in its own words; wins over the learned voice (agent/voice_profile.py).
     voice_notes: str | None = None
 
@@ -120,6 +122,10 @@ def _with_workflow(org: dict) -> dict:
 
     org_id = str(org["_id"])  # read first: serialize_doc rewrites `_id` in place
     out = serialize_doc(org)
+    # Every member reads this. A connection's stored key, sealed or not, is never theirs to have.
+    for conn in (out.get("integrations") or {}).values():
+        if isinstance(conn, dict):
+            conn.pop("key", None)
     out["workflow"] = {**org_settings(org_id), "suggested_vehicles": list(SUGGESTED_VEHICLES)}
     return out
 
@@ -151,6 +157,8 @@ def update_organization(body: OrgUpdateRequest, current_user: dict = Depends(req
         updates["settings.contract_vehicles"] = _clean_list(body.contract_vehicles)
     if body.download_allowed is not None:
         updates["settings.download_allowed"] = _clean_list(body.download_allowed)
+    if body.pricing_allowed is not None:
+        updates["settings.pricing_allowed"] = _clean_list(body.pricing_allowed)
     if body.voice_notes is not None:
         if len(body.voice_notes) > 4000:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Keep the notes under 4,000 characters.")
