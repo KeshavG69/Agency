@@ -21,7 +21,7 @@ export type ViewKey =
   | "contacts"
   | "documents"
   | "org";
-export type TabKey = "info" | "requirements" | "scorecard" | "capability" | "contacts" | "documents" | "activity" | "agent";
+export type TabKey = "info" | "solution" | "requirements" | "scorecard" | "capability" | "contacts" | "documents" | "activity" | "agent";
 
 interface UiStore {
   // Which top-bar section is showing. The animated swap (switchView) is still the caller's

@@ -60,6 +60,7 @@ import {
 import ContactsGraph from "./ContactsGraph";
 import RequirementsTab from "./RequirementsTab";
 import CapabilityTab from "./CapabilityTab";
+import SolutionTab from "./SolutionTab";
 import ScorecardTab from "./ScorecardTab";
 import SharePointGraph from "./SharePointGraph";
 import WorkflowSettings from "./WorkflowSettings";
@@ -2058,6 +2059,8 @@ function Detail({
       // What is written, not what is ticked: the number a person is actually waiting on.
       count: pkgBuilding ? "writing" : progress.toWrite ? `${progress.written}/${progress.toWrite}` : undefined,
       views: [
+        // First, because it is decided first: what we offer, before any document says it.
+        { key: "solution", label: "Solution", count: pkg?.plan_status === "building" ? "building" : undefined },
         { key: "requirements", label: "What to submit", count: reqItems.length || undefined },
         { key: "scorecard", label: "Review", count: pkgBuilding ? "writing" : toFix ? `${toFix} to fix` : undefined },
       ],
@@ -2331,6 +2334,7 @@ function Detail({
     >
       <SubNav items={group.views} active={tab} onSelect={setTab} label={group.label} />
       {tab === "info" && <InfoTab opp={opp} />}
+      {tab === "solution" && <SolutionTab opp={opp} />}
       {tab === "requirements" && <RequirementsTab opp={opp} />}
       {tab === "scorecard" && <ScorecardTab opp={opp} />}
       {tab === "capability" && <CapabilityTab opp={opp} />}
