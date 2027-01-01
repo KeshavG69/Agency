@@ -552,7 +552,8 @@ export interface RequirementItem {
   done: boolean;
   note?: string;
   writer_notes?: { text: string; by?: string; at?: string }[]; // what people told the writer
-  files: { id: string; title: string; size?: number; generated?: boolean; edit_url?: string | null }[];
+  /** `working`: our own file behind the government's (PriceIQ's workbook), kept but not sent. */
+  files: { id: string; title: string; size?: number; generated?: boolean; working?: boolean; edit_url?: string | null }[];
   added_by_person?: boolean;
   /** The server left this line's price detail and files out: this person may not see pricing. */
   pricing_hidden?: boolean;
@@ -572,6 +573,10 @@ export interface RequirementItem {
     /** The bid has subcontractors but this PriceIQ could not take them. */
     subcontractors_missed?: boolean;
     priced_at?: string;
+    /** Set while the price is being put in the government's file. */
+    placing_at?: string | null;
+    /** Where the price was put: the government's own file(s) when it supplied one. */
+    placed?: { files?: string[]; how?: string; total?: number | null; gaps?: string[]; error?: string | null } | null;
   };
   replaced_by_package?: boolean; // the package wrote this as separate sections: set aside, not counted
   dropped_by_reread?: boolean; // a re-read no longer lists this, but someone had worked on it
@@ -1598,3 +1603,7 @@ export async function sendMail(draft: OutreachDraft): Promise<void> {
     throw new Error(e?.response?.data?.detail || `Send failed: ${e?.response?.status ?? ""}`);
   }
 }
+
+/** True while the price agent is putting the price in the government's file (a run older than 20 minutes died). */
+export const isPlacing = (p?: { placing_at?: string | null } | null): boolean =>
+  !!p?.placing_at && Date.now() - new Date(p.placing_at).getTime() < 20 * 60 * 1000;

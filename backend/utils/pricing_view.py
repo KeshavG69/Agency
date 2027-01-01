@@ -17,7 +17,7 @@ import inspect
 from fastapi import HTTPException
 
 # What a person without pricing access may still know about a price line.
-_OPEN = ("status", "total", "priced_at", "stage", "started_at", "error")
+_OPEN = ("status", "total", "priced_at", "stage", "started_at", "error", "placing_at")
 NO_ACCESS = "Pricing on this bid is limited to the people named in Organisation settings."
 
 

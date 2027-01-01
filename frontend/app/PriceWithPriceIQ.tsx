@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { type ProposalRequirements, type RequirementItem } from "@/lib/data";
-import { fetchPriceQuote, priceiqQuery, priceWithPriceIQ, type PriceIQQuote } from "@/lib/priceiq";
+import { isPlacing, type ProposalRequirements, type RequirementItem } from "@/lib/data";
+import { fetchPriceQuote, placePrice, priceiqQuery, priceWithPriceIQ, type PriceIQQuote } from "@/lib/priceiq";
 import { useToastStore } from "@/lib/stores/toastStore";
 
 /**
@@ -49,7 +49,14 @@ export default function PriceWithPriceIQ({
     },
   });
 
+  const place = useMutation({
+    mutationFn: () => placePrice(oppId, item.id),
+    onSuccess: onRow,
+    onError: (e) => toast(errText(e, "Couldn't start that. Try again in a minute.")),
+  });
+
   const p = item.pricing;
+  const placing = isPlacing(p);
   const running = p?.status === "queued" || p?.status === "pricing";
   if (item.pricing_hidden) {
     return (
@@ -81,6 +88,20 @@ export default function PriceWithPriceIQ({
               : ""}
             Review the staffing and rates in PriceIQ before you use it.
             {p.file_note ? ` ${p.file_note}` : " The workbook is in this bid's Response folder."}
+            {placing ? (
+              <>
+                {" "}
+                <span className="spin" /> Putting the price where the government asked for it…
+              </>
+            ) : p.placed?.files?.length ? (
+              ` The price is also in the government's own file (${p.placed.files.join(", ")}), which is what gets sent. ${p.placed.how ?? ""}`
+            ) : p.placed?.error ? (
+              ` ${p.placed.error}`
+            ) : p.placed ? (
+              ` The government supplied no file of its own for the price, so PriceIQ's workbook is the price file. ${p.placed.how ?? ""}`
+            ) : (
+              ""
+            )}
             {p.subcontractors?.length
               ? ` Each subcontractor has its own sheet (${p.subcontractors.join(", ")}): the price is still all yours until you move their share of the work to them in PriceIQ.`
               : p.subcontractors_missed
@@ -96,6 +117,13 @@ export default function PriceWithPriceIQ({
             ? "PriceIQ needs connecting again in Organisation settings before this bid can be priced there."
             : "Connect PriceIQ in Organisation settings to price this bid there."
         )}
+        {p?.status === "priced" && (p.placed?.gaps?.length ?? 0) > 0 && (
+          <ul className="req-gaps">
+            {p.placed!.gaps!.map((g, i) => (
+              <li key={i}>{g}</li>
+            ))}
+          </ul>
+        )}
       </span>
       {!running && conn.connected && (
         <div className="req-row-actions">
@@ -103,6 +131,12 @@ export default function PriceWithPriceIQ({
             <a className="mini-btn" href={p.review_url} target="_blank" rel="noreferrer">
               Review in PriceIQ ↗
             </a>
+          )}
+          {p?.status === "priced" && (
+            <button className="mini-btn" disabled={placing || place.isPending} onClick={() => place.mutate()}
+                    title="Puts this price in the file the government wants it in. Nothing is priced again and PriceIQ charges nothing.">
+              {placing || place.isPending ? "Filling…" : p.placed?.files?.length ? "Fill their file again" : "Fill the government's file"}
+            </button>
           )}
           <button className={p?.status === "priced" ? "mini-btn" : "btn primary"} disabled={ask.isPending} onClick={() => ask.mutate()}>
             {ask.isPending ? "Checking…" : p?.status === "priced" ? "Price again" : p?.status === "failed" ? "Try again" : "Price with PriceIQ"}

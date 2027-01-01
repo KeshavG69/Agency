@@ -345,7 +345,7 @@ function EmailPanel({ opp, row, onRow, canDownload }: { opp: Opportunity; row: P
     },
   });
   const portal = /portal|ebuy|upload/i.test(`${row.submission?.method ?? ""}`);
-  const files = row.items.flatMap((i) => i.files);
+  const files = row.items.flatMap((i) => i.files).filter((f) => !f.working); // a working file stays behind
 
   return (
     <>

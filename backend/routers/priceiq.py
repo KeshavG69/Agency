@@ -102,3 +102,30 @@ def price(opportunity_id: str, item_id: str, current_user: dict = Depends(get_cu
         store.edit_item(org, opportunity_id, item_id, {"pricing.proposal_id": None})
     price_item_task.delay(opportunity_id, org, item_id)
     return store.get(org, opportunity_id) or {}
+
+
+@router.post("/api/opportunities/{opportunity_id}/requirements/items/{item_id}/place-price")
+@guarded
+def place_price(opportunity_id: str, item_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    """Put the price this line already has into the file the government wants it in. Nothing is
+    priced again and PriceIQ is not called, so this costs nothing there."""
+    from datetime import datetime, timezone
+
+    org = _scope(opportunity_id, current_user)
+    need_pricing(current_user)
+    store = get_requirements_store()
+    row = store.get(org, opportunity_id) or {}
+    item = next((i for i in row.get("items") or [] if i.get("id") == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Requirement not found")
+    done = item.get("pricing") or {}
+    if done.get("status") != "priced":
+        raise HTTPException(status_code=400, detail="Price this bid first.")
+    from tasks.pricing_tasks import PLACING, place_price_task
+
+    at = done.get("placing_at")
+    if at and datetime.now(timezone.utc) - (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) < PLACING:
+        raise HTTPException(status_code=409, detail="The price is already being put in the government's file.")
+    store.edit_item(org, opportunity_id, item_id, {"pricing.placing_at": datetime.now(timezone.utc)})
+    place_price_task.delay(opportunity_id, org, item_id)
+    return store.get(org, opportunity_id) or {}
