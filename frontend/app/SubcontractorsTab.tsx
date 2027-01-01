@@ -1,5 +1,6 @@
 "use client";
 
+import CuiNote from "@/app/CuiNote";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -226,6 +227,7 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
                 Capability statement, past performance, resumes, certificates. Collecct saves them in this
                 subcontractor&rsquo;s folder and reads them, so the writers can use what is in them.
               </p>
+              <CuiNote />
               <input ref={picker} type="file" multiple hidden
                 accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md"
                 onChange={(e) => {

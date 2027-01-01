@@ -1,5 +1,6 @@
 "use client";
 
+import CuiNote from "@/app/CuiNote";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createManualOpportunity, importFromSamLink, type ManualOpportunityResult } from "@/lib/data";
@@ -216,6 +217,7 @@ export default function AddOpportunityModal({
             <button className="btn ghost" type="button" onClick={() => fileRef.current?.click()}>
               + Add files
             </button>
+            <CuiNote />
             {files.length > 0 && (
               <ul className="aof-files">
                 {files.map((f, i) => (

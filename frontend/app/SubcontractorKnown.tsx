@@ -1,5 +1,6 @@
 "use client";
 
+import CuiNote from "@/app/CuiNote";
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -107,6 +108,7 @@ export default function SubcontractorKnown({ opp, sub }: { opp: Opportunity; sub
         in your file storage, listed in the Library under Subcontractors, and read. The writers read these files and your
         notes when they write about this company; what none of them says stays a blank for you to fill.
       </p>
+      <CuiNote />
       {running && <p className="req-muted"><span className="spin" /> Looking the company up and reading its documents…</p>}
       {sub.research === "failed" && sub.research_note && <p className="req-muted">{sub.research_note}</p>}
 
