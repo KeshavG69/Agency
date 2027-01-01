@@ -55,6 +55,25 @@ def replaced_by_package(item: dict) -> bool:
             and not item.get("done") and not (item.get("note") or "").strip())
 
 
+_COMMON = set("a an and the of for to in on or with if not part parts volume section attachment "
+              "appendix exhibit tab factor signed completed i ii iii iv v vi vii viii".split())
+
+
+def covered(item: dict, wanted: list[dict]) -> bool:
+    """Whether a document Collecct writes holds what this line asks for: most of the words of its
+    title are in one written document's title, contents or round. A line nothing covers stays on
+    the list, so it reads "not written yet" instead of disappearing (2027-01-01: a price volume's
+    past performance was set aside as written when no writer had been given it)."""
+    import re
+
+    words = lambda s: set(re.findall(r"[a-z0-9]+", (s or "").lower()))  # noqa: E731
+    title = {w for w in words(item.get("title")) - _COMMON if not w.isdigit()}
+    if not title:
+        return True
+    return any(len(title & words(f"{w.get('title')} {w.get('detail')} {w.get('phase')}")) >= 0.6 * len(title)
+               for w in wanted if w.get("production", "write") == "write")
+
+
 def counted(items: list[dict]) -> list[dict]:
     """The lines that still count: everything but those the package replaced."""
     return [i for i in items if not i.get("replaced_by_package")]
@@ -233,6 +252,10 @@ class RequirementsStore:
         # writes (callers rely on those coming first, in order), and paired the same way.
         wanted = [*wanted, *(also or [])]
         pairs = pair(wanted, old)
+        # A line that holds a price keeps being a price line: turned into a written document, its
+        # price files would be shown to people who may not see pricing.
+        pairs = {n: o for n, o in pairs.items()
+                 if not (o.get("pricing") and wanted[n].get("production", "write") != "price")}
         taken = {id(o) for o in pairs.values()}
         items = []
         for n, w in enumerate(wanted):
@@ -251,7 +274,7 @@ class RequirementsStore:
             else:
                 items.append(_new_item(**{"page_limit": None, "format": None, "source_ref": None, "quote": "",
                                           "verified": True, **w}, added_by_package=True))
-        items += [{**o, "replaced_by_package": True} if replaced_by_package(o) else o
+        items += [{**o, "replaced_by_package": covered(o, wanted)} if replaced_by_package(o) else o
                   for o in old if id(o) not in taken] + rest
         return self._update(organization_id, opportunity_id,
                             {"$set": {"items": items, "updated_at": _utc_now()}})

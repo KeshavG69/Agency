@@ -166,6 +166,10 @@ def forget_placed(organization_id: str, opportunity_id: str, item_id: str) -> No
         store.edit_item(organization_id, opportunity_id, item_id, {
             "files": [{k: v for k, v in f.items() if k != "working"} for f in files if not f.get("placed")],
             "pricing.placed": None, "pricing.placing_at": None})
+    for other in row.get("items") or []:  # the sheets that answered the bid's other price lines
+        if other.get("id") != item_id and any(f.get("placed") for f in other.get("files") or []):
+            store.edit_item(organization_id, opportunity_id, other["id"],
+                            {"files": [f for f in other["files"] if not f.get("placed")]})
 
 
 def place(organization_id: str, opportunity_id: str, item_id: str) -> dict:
@@ -205,24 +209,37 @@ def place(organization_id: str, opportunity_id: str, item_id: str) -> dict:
         opp = crm.get_opportunity(opportunity_id, organization_id) or {}
         price = {k: pricing.get(k) for k in ("total", "periods", "positions", "estimated_staffing")}
         got = place_price(organization_id, {**opp, "id": opportunity_id}, item,
-                          store.source_text(organization_id, opportunity_id), price, book)
+                          store.source_text(organization_id, opportunity_id), price, book,
+                          siblings=[i for i in row.get("items") or [] if i.get("id") != item_id
+                                    and not i.get("replaced_by_package")])
         summary = got.get("summary") or {}
         made = []
-        before = {f["title"]: f for f in files if f.get("placed")}
+        # A bid can have several price lines (a rate schedule, a unit-price table). The agent says
+        # which one each file answers; a file it gives no line for stays on the line being priced.
+        others = {i.get("title"): i for i in row.get("items") or []
+                  if i.get("production") == "price" and i.get("id") != item_id and not i.get("replaced_by_package")}
+        answers = summary.get("for") if isinstance(summary.get("for"), dict) else {}
+        before = {f["title"]: f for i in [item, *others.values()] for f in i.get("files") or [] if f.get("placed")}
         for own_name, data in got["files"]:
-            name = free_name(row, item_id, own_name)
+            line = others.get(answers.get(own_name)) or item
+            name = own_name if own_name in before else free_name(row, line["id"], own_name)
             content = clean_file(name, data)
             saved = bid_files.save(organization_id, opportunity_id, name, content, bid_files.RESPONSE)
             # Recorded as a price file, like the workbook, so people without pricing access never see it.
             doc_id = bid_files.record(opportunity_id, "priceiq", "pricing", name, saved, (before.get(name) or {}).get("id"))
             made.append({"id": doc_id, "title": name, "size": len(content), "placed": True,
-                         "edit_url": saved["edit_url"]})
+                         "edit_url": saved["edit_url"], "line": line["id"]})
         if made:
             # The government's own file is what gets sent. PriceIQ's workbook stays in the folder
             # and on the line as the working file behind it.
             rest = [{**f, "working": True} if ours and f is ours else f
                     for f in files if not f.get("placed")]
-            store.edit_item(organization_id, opportunity_id, item_id, {"files": [*rest, *made]})
+            at = lambda i: [{k: v for k, v in m.items() if k != "line"} for m in made if m["line"] == i]  # noqa: E731
+            store.edit_item(organization_id, opportunity_id, item_id, {"files": [*rest, *at(item_id)]})
+            for other in others.values():
+                mine = [f for f in other.get("files") or [] if not f.get("placed")]
+                if at(other["id"]) or len(mine) != len(other.get("files") or []):
+                    store.edit_item(organization_id, opportunity_id, other["id"], {"files": [*mine, *at(other["id"])]})
         keep(placed={"files": [m["title"] for m in made], "how": str(summary.get("how") or "")[:1200],
                      "total": summary.get("total"), "lines": (summary.get("lines") or [])[:60],
                      "gaps": [str(g)[:400] for g in (summary.get("gaps") or [])][:30], "error": None,

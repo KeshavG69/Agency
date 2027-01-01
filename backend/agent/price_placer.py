@@ -65,8 +65,14 @@ FILLING THE GOVERNMENT'S FILE
 - Fill the company's own details where the file asks for them (name, UEI, CAGE), from the
   company facts below. Leave signatures and dates-signed for a person, and name them in `gaps`.
 
+ONLY THE PRICE IS YOURS. Your brief lists the checklist's other lines. A form or document on that
+list (an SF 33, an SF 1449, representations) is made by someone else: do not fill or hand back
+another copy of it. A line marked PRICE is yours too, if it applies to this bid: fill its file
+as well, and say in `for` which line each file answers.
+
 REPLY with JSON only:
 {"filled": ["the government's file name", ...],   // empty when the government supplied none
+ "for": {"the government's file name": "the checklist PRICE line it answers, its title exactly"},
  "how": "two or three plain sentences: which file, why that one, how the price was spread",
  "lines": [{"line": "...", "price": 0.0}],        // what you wrote, line by line
  "total": 0.0,                                    // what the government's file now adds up to
@@ -75,7 +81,7 @@ REPLY with JSON only:
 
 
 def place_price(organization_id: str, opp: dict, item: dict, source_text: str, price: dict,
-                workbook: bytes | None, *, on_step=None, workdir: Path | None = None) -> dict:
+                workbook: bytes | None, *, siblings: list[dict] | None = None, on_step=None, workdir: Path | None = None) -> dict:
     """Run the agent once. Returns {"files": [(the government's file name, bytes)], "summary": dict}.
 
     `price` is what the checklist line keeps of PriceIQ's answer (total, periods, positions).
@@ -122,7 +128,9 @@ def place_price(organization_id: str, opp: dict, item: dict, source_text: str, p
         f"PRICEIQ'S PRICE: {json.dumps(price, default=str)}\n"
         + (f"PRICEIQ'S WORKBOOK: {WORKBOOK} in your working directory.\n" if workbook else
            "PriceIQ's workbook could not be fetched: you have its totals only.\n")
-        + f"TODAY: {__import__('datetime').date.today():%B %-d, %Y}\n"
+        + "THE CHECKLIST'S OTHER LINES:\n" + ("\n".join(
+            f"- {'PRICE: ' if s.get('production') == 'price' else ''}{s.get('title')}" for s in siblings or []) or "- none")
+        + f"\nTODAY: {__import__('datetime').date.today():%B %-d, %Y}\n"
         "\nDecide where this price goes, put it there, and reply with the JSON."
     )
     agent = Agent(
