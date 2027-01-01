@@ -339,7 +339,13 @@ export function capabilityQuery(id: string) {
     queryKey: queryKeys.capability(id),
     queryFn: () => fetchCapability(id),
     staleTime: 15_000,
-    refetchInterval: (q) => (q.state.data?.status === "building" ? 5000 : false),
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      // Built a moment ago and its file not saved yet: ask again, but not for ever on an old matrix.
+      const filing = d?.status === "ready" && !d.file && !d.file_error &&
+        Date.now() - new Date(d.built_at ?? 0).getTime() < 120_000;
+      return d?.status === "building" || filing ? 5000 : false;
+    },
   });
 }
 

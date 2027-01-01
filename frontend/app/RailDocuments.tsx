@@ -35,10 +35,12 @@ export default function RailDocuments({ opp, onAll }: { opp: Opportunity; onAll:
   // read goes to the company's Drive or SharePoint, and an idle page must not keep calling it.
   const building = useQuery(bidPackageQuery(opp.id)).data?.status === "building";
   const list = useQuery(requirementsQuery(opp.id)).data;
-  const matrix = useQuery(capabilityQuery(opp.id)).data?.status;
+  const cap = useQuery(capabilityQuery(opp.id)).data;
+  // Ready is said a few seconds before the matrix's Excel file is in the folder.
+  const matrix = cap?.status === "ready" && !cap.file && !cap.file_error ? "filing" : cap?.status;
   const items = list?.items ?? [];
   const working =
-    building || !!opp.ingesting || list?.status === "reading" || matrix === "building" ||
+    building || !!opp.ingesting || list?.status === "reading" || matrix === "building" || matrix === "filing" ||
     items.some((i) => ["queued", "writing"].includes(i.gen_status ?? "") ||
       ["queued", "pricing"].includes(i.pricing?.status ?? "") || isPlacing(i.pricing));
   // Part of the key, so the folder is read once more the moment any of that work ends or adds a file.
