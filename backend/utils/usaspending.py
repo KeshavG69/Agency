@@ -23,6 +23,9 @@ from datetime import date
 from typing import Iterator
 from urllib.parse import quote
 
+import functools
+import re
+
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -215,3 +218,80 @@ def new_awards(sub_agency: str, naics: str | None, psc: str | None, since: date,
     if recipient_uei:
         rows = [r for r in rows if (r.get("Recipient UEI") or "").upper() == recipient_uei.upper()]
     return [_row(r) for r in rows]
+
+
+# ---- one bid's market: what the agency bought before, and from whom ---------------------------
+
+_DROP = {"us", "u", "s", "the", "of", "and", "for", "dept", "department"}
+
+
+def _agency_words(name: str) -> list[str]:
+    name = re.sub(r"\([^)]*\)", " ", name or "")  # "(DARPA)", "(ALC)(00038)"
+    return [w for w in re.findall(r"[a-z]+", name.lower()) if w not in _DROP]
+
+
+@functools.lru_cache(maxsize=512)
+def subtier_name(agency_path: str) -> str | None:
+    """USAspending's own name for the agency a SAM.gov notice names, or None.
+
+    SAM.gov writes "TRANSPORTATION, DEPARTMENT OF › FEDERAL HIGHWAY ADMINISTRATION › 693JJ3 ..."
+    and USAspending filters on "Federal Highway Administration", spelled exactly so: the capital
+    letters alone turn a hundred contracts into none, and none reads as "no competitors". The
+    name is looked up in USAspending's own list and taken only when its words are the same."""
+    parts = [x.strip() for x in re.split(r"[›>]", agency_path or "") if x.strip()]
+    for part in parts[1:2] + parts[:1]:  # the sub-agency, else the department
+        want = _agency_words(part)
+        if not want:
+            continue
+        # The lookup matches a phrase as written, so "pipeline hazardous" finds nothing where
+        # "pipeline and hazardous materials safety administration" finds the agency.
+        phrase = re.sub(r"\bdept\b", "department", re.sub(r"\([^)]*\)", " ", part).lower())
+        phrase = " ".join(re.sub(r"[^a-z. ]", " ", phrase).split())
+        tries = dict.fromkeys([phrase, re.sub(r"^(u\.?s\.?|the) ", "", phrase), max(want, key=len)])
+        found: list[dict] = []
+        try:
+            for text in tries:
+                found += _call("POST", "/api/v2/autocomplete/awarding_agency/",
+                               {"search_text": text, "limit": 20}).get("results") or []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("USAspending agency lookup failed for %r: %s", part, exc)
+            return None
+        for r in found:
+            name = (r.get("subtier_agency") or {}).get("name") or ""
+            if sorted(_agency_words(name)) == sorted(want):
+                return name
+    return None
+
+
+def similar_awards(sub_agency: str, naics: str | None, psc: str | None = None, years: int = 6,
+                   limit: int = 100) -> list[dict]:
+    """Contracts one agency awarded for this kind of work in the last few fiscal years, largest
+    first. With a service code the search is tried with it first, and without it when that
+    finds too few to say anything."""
+    base: dict = {
+        "award_type_codes": CONTRACTS,
+        "agencies": [{"type": "awarding", "tier": "subtier", "name": sub_agency}],
+        "time_period": [{"start_date": fiscal_years_back(years), "end_date": date.today().isoformat()}],
+    }
+    if naics:
+        base["naics_codes"] = [naics]
+    rows: list[dict] = []
+    if psc:
+        rows = _search({**base, "psc_codes": [psc]}, 1, "Award Amount", "desc")
+    if len(rows) < 8:
+        seen = {r.get("generated_internal_id") for r in rows}
+        rows += [r for r in _search(base, 1, "Award Amount", "desc") if r.get("generated_internal_id") not in seen]
+    return [_row(r) for r in rows[:limit]]
+
+
+def keyword_awards(text: str, sub_agency: str | None = None, years: int = 10, limit: int = 25) -> list[dict]:
+    """Contracts whose record mentions these words (a programme's name finds the contract that
+    ran it), newest first. In one agency when given, else government-wide."""
+    filters: dict = {
+        "award_type_codes": CONTRACTS, "keywords": [text[:200]],
+        "time_period": [{"start_date": fiscal_years_back(years), "end_date": date.today().isoformat()}],
+    }
+    if sub_agency:
+        filters["agencies"] = [{"type": "awarding", "tier": "subtier", "name": sub_agency}]
+    body = {"filters": filters, "fields": _FIELDS, "page": 1, "limit": limit, "sort": "Start Date", "order": "desc"}
+    return [_row(r) for r in _call("POST", "/api/v2/search/spending_by_award/", body).get("results") or []]

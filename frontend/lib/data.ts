@@ -891,6 +891,38 @@ export async function buildCapability(id: string): Promise<CapabilityMatrix> {
   return data;
 }
 
+// ---- market intelligence: who the company is up against on this bid ---------------------------
+export interface MarketAward {
+  key: string; award_id?: string | null; recipient?: string | null; obligated?: number | null;
+  start_date?: string | null; end_date?: string | null; agency?: string | null; url?: string | null;
+  description?: string | null; offers?: number | null; competition?: string | null;
+  set_aside?: string | null; ceiling?: number | null; potential_end_date?: string | null;
+}
+export interface MarketPoint { text: string; url?: string | null; verified: boolean }
+export interface MarketIntel {
+  status: "building" | "ready" | "failed" | null;
+  error?: string | null;
+  summary?: string;
+  /** found/likely carry the award record; none = new work; unknown = could not tell. */
+  holder?: { status: "found" | "likely" | "none" | "unknown"; why: string; award?: MarketAward | null; ours?: boolean };
+  competitors?: { name: string; awards: MarketAward[]; why: string; strength: string; weakness: string;
+    url?: string | null; verified: boolean; holder: boolean }[];
+  comparable?: MarketAward[];
+  price?: { count: number; low: number; median: number; high: number } | null;
+  customer?: MarketPoint[];
+  win?: MarketPoint[];
+  agency?: string | null;
+  awards_looked_at?: number;
+  note?: string | null;
+  built_at?: string;
+}
+export async function fetchMarket(id: string): Promise<MarketIntel> {
+  return (await apiClient.get(`/api/opportunities/${id}/market`)).data;
+}
+export async function buildMarket(id: string): Promise<MarketIntel> {
+  return (await apiClient.post(`/api/opportunities/${id}/market/build`)).data;
+}
+
 const reqUrl = (id: string) => `/api/opportunities/${id}/requirements`;
 
 export async function fetchRequirements(id: string): Promise<ProposalRequirements> {

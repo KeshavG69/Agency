@@ -104,7 +104,22 @@ def read_requirements_task(self, opportunity_id: str, organization_id: str) -> d
         from tasks.capability_tasks import queue_build
 
         queue_build(opportunity_id, organization_id)
+        _start_market(opportunity_id, organization_id)
     return {"opportunity_id": opportunity_id, "status": "ready", "items": len(outline.items)}
+
+
+def _start_market(opportunity_id: str, organization_id: str) -> None:
+    """Research the bid's market once, the first time its files are read. A re-read (an amendment)
+    keeps what is there: the market has not changed, and the button researches it again. Never
+    raises: this is an extra, and the checklist is already saved."""
+    try:
+        from client.market_store import get_market_store
+        from tasks.market_tasks import queue_build
+
+        if not get_market_store().get(organization_id, opportunity_id):
+            queue_build(opportunity_id, organization_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("Couldn't start market research for %s", opportunity_id)
 
 
 def _fill_deadline(opportunity_id: str, organization_id: str, outline) -> None:

@@ -87,6 +87,19 @@ def keep_alive(organization_id: str, opportunity_id: str, plan: bool = False) ->
     return run
 
 
+def _market_text(organization_id: str, opportunity_id: str) -> str:
+    """The bid's market intelligence for the planner, if it is ready. Never waited for and never
+    a reason to fail: a plan settled without it is the plan every bid had before."""
+    try:
+        from agent.market_agent import for_planner
+        from client.market_store import get_market_store
+
+        return for_planner(get_market_store().get(organization_id, opportunity_id))
+    except Exception:  # noqa: BLE001
+        logger.exception("Couldn't read the market intelligence for %s", opportunity_id)
+        return ""
+
+
 def settle_plan(organization_id: str, opportunity_id: str, opp: dict, source: str,
                 employee_email: str | None, prev: dict, fresh: bool, stage, timings: dict):
     """The rounds as read and the one plan every document is written from: the stored ones when
@@ -114,7 +127,8 @@ def settle_plan(organization_id: str, opportunity_id: str, opp: dict, source: st
     from utils.team import bid_team_text
 
     plan, proof = build_master_plan(organization_id, {**opp, "id": opportunity_id}, bid, source, employee_email,
-                                    team=bid_team_text(organization_id, opportunity_id))
+                                    team=bid_team_text(organization_id, opportunity_id),
+                                    market=_market_text(organization_id, opportunity_id))
     timings["master_plan"] = round(time.time() - t)
     pkg.set(organization_id, opportunity_id, {
         "bid": bid, "plan": plan.model_dump(), "plan_text": plan_text(plan),
