@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type PickedParagraph,
@@ -33,20 +33,50 @@ import { useToastStore } from "@/lib/stores/toastStore";
  * edits people made in Word show). Click a paragraph to pick it: the next message is about that
  * paragraph only, and a change rewrites just it, in the file.
  */
+/** Opened from a review finding: the words to find in the file, and what to suggest asking. */
+export type ChatFocus = { quote: string; ask?: string };
+
+const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const blockText = (b: PreviewBlock) =>
+  b.kind === "table" ? b.rows.map((r) => r.map((c) => c.map((sp) => sp.text).join("")).join(" ")).join(" ") : b.text;
+
+/** The block of the file that holds a quoted passage: the paragraph that contains it, else the
+ *  table that does, else the block sharing most of its words. None when the file has moved on. */
+function findBlock(blocks: PreviewBlock[], quote: string): PreviewBlock | null {
+  const q = norm(quote);
+  if (q.length < 8) return null;
+  const holds = blocks.filter((b) => norm(blockText(b)).includes(q));
+  const exact = holds.find((b) => b.kind !== "table") ?? holds[0];
+  if (exact) return exact;
+  const words = [...new Set(q.split(" ").filter((w) => w.length > 2))];
+  if (words.length < 3) return null;
+  let best: PreviewBlock | null = null;
+  let most = 0;
+  for (const b of blocks) {
+    const have = new Set(norm(blockText(b)).split(" "));
+    const share = words.filter((w) => have.has(w)).length / words.length;
+    if (share > most) [best, most] = [b, share];
+  }
+  return most >= 0.75 ? best : null;
+}
+
 export default function WriterChat({
   oppId,
   item,
+  focus,
   onClose,
 }: {
   oppId: string;
   item: RequirementItem;
+  focus?: ChatFocus;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const toast = useToastStore((s) => s.push);
-  const [text, setText] = useState("");
+  // Until the person types or picks, the message and the paragraph are the ones the finding gives.
+  const [typed, setTyped] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<PickedParagraph | null>(null);
+  const [chosen, setChosen] = useState<PickedParagraph | null | undefined>(undefined);
   const [showDoc, setShowDoc] = useState(true); // narrow screens show one pane at a time
   const endRef = useRef<HTMLDivElement | null>(null);
   const key = ["writer-chat", oppId, item.id];
@@ -74,6 +104,25 @@ export default function WriterChat({
     enabled: !!data?.written,
     staleTime: Infinity, // the file only changes when the writer finishes (refetched below) or a person edits it
   });
+
+  // Where a review finding points: found in the file as it is now, so an edit made since shows.
+  const hit = useMemo(
+    () => (focus && preview.data ? findBlock(preview.data.blocks, focus.quote) : null),
+    [focus, preview.data],
+  );
+  const canPick = !!hit && hit.kind !== "table" && hit.kind !== "heading" && hit.editable;
+  const fromFinding: PickedParagraph | null = canPick && hit ? { block_id: hit.id, text: blockText(hit) } : null;
+  const picked = chosen === undefined ? fromFinding : chosen;
+  const text = typed ?? (fromFinding && chosen === undefined ? focus?.ask ?? "" : "");
+  const setText = (v: string) => setTyped(v);
+  const setPicked = (v: PickedParagraph | null) => setChosen(v);
+  const spot: "here" | "table" | "lost" | null = !focus || !preview.data ? null : !hit ? "lost" : canPick ? "here" : "table";
+  const hitId = hit?.id;
+  useEffect(() => {
+    if (!hitId) return;
+    const el = document.querySelector(`[data-block="${CSS.escape(hitId)}"]`);
+    el?.scrollIntoView({ block: "center" });
+  }, [hitId]);
 
   // When the writer goes idle: the checklist row (files, pages, gaps) is stale, and polling has
   // just stopped — so take one more look shortly after, in case a last message landed in between.
@@ -176,8 +225,11 @@ export default function WriterChat({
             blocks={preview.data?.blocks}
             loading={preview.isPending}
             failed={preview.isError}
+            failNote={preview.data?.note}
             busy={busy}
             picked={picked}
+            foundId={hitId}
+            spot={spot}
             onPick={(b) => {
               setPicked(b);
               setError(null);
@@ -315,24 +367,41 @@ function DocPreview({
   blocks,
   loading,
   failed,
+  failNote,
   busy,
   picked,
+  foundId,
+  spot,
   onPick,
   onRetry,
 }: {
   blocks?: PreviewBlock[];
   loading: boolean;
   failed: boolean;
+  failNote?: string; // the server's sentence for a file that is not shown here (a government PDF form)
   busy: boolean;
   picked: PickedParagraph | null;
+  foundId?: string;
+  spot?: "here" | "table" | "lost" | null;
   onPick: (p: PickedParagraph) => void;
   onRetry: () => void;
 }) {
   return (
     <div className="wc-doc" aria-label="The document">
       {busy && <div className="wc-doc-busy">The writer is changing this document. It will refresh when done.</div>}
+      {!busy && spot && (
+        <div className={`wc-spot ${spot}`}>
+          {spot === "here"
+            ? "The highlighted paragraph is the one the review flagged. Say what should change in the chat, or press Open the file to edit it yourself."
+            : spot === "table"
+              ? "The flagged words are in the highlighted table. Tables are changed in the file itself: press Open the file."
+              : "Couldn't find those exact words in the file. It may have been changed since the check. Press Update under What to submit to check again."}
+        </div>
+      )}
       {loading ? (
         <div className="wc-empty">Opening the file…</div>
+      ) : failNote ? (
+        <div className="wc-empty">{failNote}</div>
       ) : failed ? (
         <div className="wc-empty">
           Couldn&apos;t open the file in the bid folder.
@@ -350,14 +419,14 @@ function DocPreview({
             if (b.kind === "heading") {
               const H = b.level <= 1 ? "h2" : "h3";
               return (
-                <H key={b.id} className={`wc-h wc-h${Math.min(b.level, 3)}`}>
+                <H key={b.id} data-block={b.id} className={`wc-h wc-h${Math.min(b.level, 3)}${foundId === b.id ? " found" : ""}`}>
                   <Spans spans={b.spans} />
                 </H>
               );
             }
             if (b.kind === "table") {
               return (
-                <table key={b.id} className="wc-table">
+                <table key={b.id} data-block={b.id} className={`wc-table${foundId === b.id ? " found" : ""}`}>
                   <tbody>
                     {b.rows.map((r, i) => (
                       <tr key={i}>
@@ -377,7 +446,8 @@ function DocPreview({
             return (
               <p
                 key={b.id}
-                className={`wc-p ${b.kind === "bullet" ? "bullet" : ""} ${b.editable ? "pickable" : ""} ${isPicked ? "picked" : ""}`}
+                data-block={b.id}
+                className={`wc-p ${b.kind === "bullet" ? "bullet" : ""} ${b.editable ? "pickable" : ""} ${isPicked ? "picked" : ""} ${foundId === b.id ? "found" : ""}`}
                 role={b.editable ? "button" : undefined}
                 tabIndex={b.editable ? 0 : undefined}
                 title={b.editable ? "Change this paragraph" : undefined}

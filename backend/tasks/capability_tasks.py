@@ -59,8 +59,59 @@ def build_capability_task(self, opportunity_id: str, organization_id: str,
         return {"opportunity_id": opportunity_id, "status": "failed"}
 
     matrix = store.save(organization_id, opportunity_id, [a.model_dump() for a in areas], contacts, stats)
+    matrix = mark_partners(opportunity_id, organization_id) or matrix
     _file(opportunity_id, organization_id, opp, matrix, company)
     return {"opportunity_id": opportunity_id, "status": "ready", **stats}
+
+
+def _team_record(subs: list[dict]) -> str:
+    """What is written down about each subcontractor, for matching them to gaps: the work and
+    roles the company entered, its own note, and what was read from their files (the proven
+    facts only). More than the writers' short list, which only points at the files."""
+    out = []
+    for s in subs:
+        if not (s.get("name") or "").strip():
+            continue
+        profile = s.get("profile") or {}
+        lines = [f"## {s['name'].strip()}",
+                 f"Work on this bid: {s.get('work') or 'not stated'}",
+                 f"Roles it brings: {s.get('roles') or 'not stated'}"]
+        if (s.get("notes") or "").strip():
+            lines.append(f"The company's own note: {s['notes'].strip()[:1500]}")
+        if profile.get("summary"):
+            lines.append(f"From its files: {profile['summary']}")
+        lines += [f"- {f.get('text')}" for f in profile.get("facts") or [] if f.get("verified") and f.get("text")][:25]
+        awards = [a.get("description") or a.get("title") for a in s.get("awards") or []]
+        if any(awards):
+            lines.append("USAspending awards: " + "; ".join(str(a)[:120] for a in awards[:8] if a))
+        out.append("\n".join(lines))
+    return "\n\n".join(out)
+
+
+def mark_partners(opportunity_id: str, organization_id: str) -> dict | None:
+    """Say which of the matrix's gaps a subcontractor on this bid covers. Never fatal: the matrix
+    is whole without it. Returns the matrix as saved, or None when there was nothing to do."""
+    from agent.capability_agent import partner_cover
+    from client.subcontractor_store import get_subcontractor_store
+    store = get_capability_store()
+    matrix = store.get(organization_id, opportunity_id)
+    if not matrix or not matrix.get("areas"):
+        return None
+    try:
+        subs = get_subcontractor_store().list(organization_id, opportunity_id)
+        cover = partner_cover(matrix, _team_record(subs), [s["name"] for s in subs if s.get("name")]) if subs else {}
+    except Exception:  # noqa: BLE001
+        logger.exception("Capability: couldn't match subcontractors to gaps for %s", opportunity_id)
+        return None
+    return store.set_partners(organization_id, opportunity_id, cover)
+
+
+@celery_app.task(name="capability.partners", max_retries=0)
+def mark_partners_task(opportunity_id: str, organization_id: str) -> dict:
+    """Run again whenever the bid's subcontractors change (one researched, one removed)."""
+    matrix = mark_partners(opportunity_id, organization_id)
+    return {"opportunity_id": opportunity_id,
+            "covered": ((matrix or {}).get("stats") or {}).get("covered_by_partner", 0)}
 
 
 def _file(opportunity_id: str, organization_id: str, opp: dict, matrix: dict, company: str) -> None:

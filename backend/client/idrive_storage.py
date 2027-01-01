@@ -5,14 +5,30 @@ Provides simple interface for uploading and deleting proposal documents.
 Thread-safe singleton pattern with RLock.
 """
 
+import hashlib
 import mimetypes
+import os
+import shutil
+import tempfile
+import time
 
 import boto3
+from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import ClientError
 import threading
 from typing import Optional
 from app.settings import settings
+
+
+# Every file over 64 KB is fetched in 64 KB pieces over up to 64 connections at once. The store
+# gives each connection about 10 KB/s (measured 2027-01-01: 512 KB took 42 s on one connection,
+# while the same machine pulled 6 MB/s from elsewhere), so speed comes only from the number of
+# connections, and a small piece is what lets a 0.6 MB file use several of them: it took 134 s
+# in one piece and about 10 s in pieces.
+_DOWNLOAD = TransferConfig(multipart_threshold=64 * 1024, multipart_chunksize=64 * 1024,
+                           max_concurrency=64, use_threads=True)
+_KEEP_SECONDS = 24 * 3600
 
 
 class IDriveStorage:
@@ -47,10 +63,17 @@ class IDriveStorage:
                 connect_timeout=10,
                 read_timeout=60,
                 retries={"max_attempts": 3, "mode": "standard"},
+                max_pool_connections=96,  # a file is fetched over many connections (_DOWNLOAD)
             ),
         )
         self.bucket = settings.IDRIVE_E2_BUCKET
         self._lock = threading.RLock()  # Thread lock for concurrent operations
+        # Downloads kept for reuse (see download_document).
+        # One fixed folder, not a new one per process: a worker that restarts (a deploy, a
+        # crash) keeps what it had already fetched instead of paying the slow store again.
+        self._cache_dir = os.path.join(tempfile.gettempdir(), "collecct_idrive_cache")
+        os.makedirs(self._cache_dir, exist_ok=True)
+        self._key_locks: dict[str, threading.Lock] = {}
 
     def upload_document(
         self,
@@ -132,14 +155,53 @@ class IDriveStorage:
     def download_document(self, object_key: str, local_path: str) -> bool:
         """
         Download a document from iDrive e2 to local path.
+
+        Three things here are load-bearing (2027-01-01: four writers of one bid all stopped for
+        good while fetching the same 13 MB library file):
+        - No shared lock. Every download used to hold the client's one lock, so a single slow
+          file froze every other writer behind it. The S3 client is safe to share.
+        - Many connections for a large file. The store can fall to ~15 KB/s on one connection
+          (measured), which is 15 minutes for 13 MB; it serves each connection at that speed,
+          so 24 at once take under a minute.
+        - Fetched once, then reused. Several writers open the same company document, often more
+          than once each; they now share one copy for two hours. The copy is tied to the
+          object's ETag and size, so a replaced file is fetched again.
         """
-        with self._lock:
-            try:
-                self.s3.download_file(self.bucket, object_key, local_path)
-                return True
-            except ClientError as e:
-                print(f"Error downloading {object_key}: {e}")
-                raise
+        try:
+            shutil.copyfile(self._fetched(object_key), local_path)
+            return True
+        except ClientError as e:
+            print(f"Error downloading {object_key}: {e}")
+            raise
+
+    def _fetched(self, object_key: str) -> str:
+        """Path of this object's cached copy, downloading it if no current copy is held."""
+        with self._lock:  # only to pick the per-object lock: never held during a transfer
+            lock = self._key_locks.setdefault(object_key, threading.Lock())
+            self._forget_old()
+        with lock:  # two writers wanting the same file: one fetches, the other waits for it
+            head = self.s3.head_object(Bucket=self.bucket, Key=object_key)
+            mark = f"{object_key}|{head.get('ETag')}|{head.get('ContentLength')}"
+            path = os.path.join(self._cache_dir, hashlib.sha1(mark.encode()).hexdigest())
+            if not os.path.exists(path):
+                part = f"{path}.{threading.get_ident()}.part"
+                try:
+                    self.s3.download_file(self.bucket, object_key, part, Config=_DOWNLOAD)
+                    os.replace(part, path)
+                finally:
+                    if os.path.exists(part):
+                        os.remove(part)
+            return path
+
+    def _forget_old(self) -> None:
+        cutoff = time.time() - _KEEP_SECONDS
+        try:
+            for name in os.listdir(self._cache_dir):
+                full = os.path.join(self._cache_dir, name)
+                if not name.endswith(".part") and os.path.getmtime(full) < cutoff:
+                    os.remove(full)
+        except OSError:
+            pass
 
     def delete_document(self, object_key: str) -> bool:
         """

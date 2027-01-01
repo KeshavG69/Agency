@@ -48,6 +48,21 @@ class CapabilityStore:
             "built_at": _now(),
         })
 
+    def set_partners(self, organization_id: str, opportunity_id: str, cover: dict[str, dict]) -> Optional[dict]:
+        """Mark the gaps a subcontractor covers (and clear the marks that no longer hold). The
+        scores stay as they are: see agent.capability_agent.partner_cover."""
+        row = self.get(organization_id, opportunity_id)
+        if not row or not row.get("areas"):
+            return row
+        n = 0
+        for area in row["areas"]:
+            for r in area.get("requirements") or []:
+                got = cover.get(r.get("id")) if r.get("score", 5) <= 3 else None
+                r["partner"], r["partner_why"] = (got["partner"], got["why"]) if got else (None, None)
+                n += bool(got) and r.get("score", 5) <= 2  # the headline counts gaps covered
+        stats = {**(row.get("stats") or {}), "covered_by_partner": n}
+        return self._set(organization_id, opportunity_id, {"areas": row["areas"], "stats": stats})
+
     def set_file(self, organization_id: str, opportunity_id: str, file: dict | None,
                  file_error: str | None = None) -> None:
         self._set(organization_id, opportunity_id, {"file": file, "file_error": file_error})

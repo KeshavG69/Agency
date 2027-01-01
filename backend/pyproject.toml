@@ -41,6 +41,7 @@ dependencies = [
     "openinference-instrumentation-openai>=0.1.53",
     "pypdfium2>=5.10.1",
     "pillow>=12.2.0",
+    "pypdf>=7.4.2",
 ]
 
 [dependency-groups]

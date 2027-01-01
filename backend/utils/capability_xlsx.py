@@ -53,7 +53,9 @@ def workbook(matrix: dict, company: str, solicitation: str | None, title: str | 
         for r in a.get("requirements") or []:
             rows.append([a.get("name"), r.get("text"), r.get("source_ref") or "", r.get("score"),
                          _evidence(r), r.get("rationale") or "",
-                         r.get("gap") or "", r.get("action") or ""])
+                         r.get("gap") or "",
+                         (f"Covered by subcontractor {r['partner']}: {r.get('partner_why') or ''}".strip()
+                          if r.get("partner") else r.get("action") or "")])
     _sheet(ws, ["Area", "Requirement", "Section", "Score (1-5)", "Our proof", "Why this score",
                 "Gap", "How to close it"], rows, [20, 48, 12, 10, 48, 40, 32, 32], score_col=3)
 

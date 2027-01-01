@@ -104,8 +104,8 @@ export default function SubcontractorKnown({ opp, sub }: { opp: Opportunity; sub
       </div>
       <p className="req-detail soln-hint">
         Capability statement, past performance, resumes, certificates. They are saved in this subcontractor&rsquo;s folder
-        in your file storage and read. Only what is shown below is given to the writers; anything else about this company
-        stays a blank for you to fill.
+        in your file storage, listed in the Library under Subcontractors, and read. The writers read these files and your
+        notes when they write about this company; what none of them says stays a blank for you to fill.
       </p>
       {running && <p className="req-muted"><span className="spin" /> Looking the company up and reading its documents…</p>}
       {sub.research === "failed" && sub.research_note && <p className="req-muted">{sub.research_note}</p>}

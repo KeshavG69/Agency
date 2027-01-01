@@ -75,51 +75,33 @@ When the solicitation supplies the form for this document (see SKILL.md step 3a)
   assertion) by copying its rows or paragraphs, not by inventing a new layout.
 - No company logo or cover on a government form unless the form has a place for one.
 - A form in Excel (pricing workbooks) is out of scope: say so in `gaps`.
-- Then LOOK at the result with `view_my_document` next to the original form's pages: the
-  columns must still fit (shorten long answers in narrow columns rather than letting one
-  word sit per line).
 
-## 3. What every submitted volume needs, whatever the look
+### When the form is a PDF
 
-- Everything the solicitation requires, under its headings and numbering, inside its page
-  limit. Work out exactly what counts against the limit: many solicitations leave the cover,
-  cover letter, contents and required forms out. Front matter that doesn't count is free: use
-  it the way the company's proposals do.
-- If the body must fit a page limit, number the body from Page 1 in its own section, so the
-  limit is plainly met (front matter in i, ii, … or unnumbered). Never explain page counting
-  inside the document.
-- Real page numbers in the contents and in any compliance map: build once, read the
-  `heading_pages` that `run_python` reports, then rebuild with the right numbers.
-- The required markings: the solicitation's own (e.g. a source-selection footer) and the
-  proposal-data legend (FAR 52.215-1(e)) when the company uses it and the solicitation allows.
-  Standard legend text: "This proposal includes data that shall not be disclosed outside the
-  Government and shall not be duplicated, used, or disclosed—in whole or in part—for any
-  purpose other than to evaluate this proposal. If, however, a contract is awarded to this
-  offeror as a result of—or in connection with—the submission of this data, the Government
-  shall have the right to duplicate, use, or disclose the data to the extent provided in the
-  resulting contract. This restriction does not limit the Government's right to use information
-  contained in this data if it is obtained from another source without restriction. The data
-  subject to this restriction are contained in all sheets of this proposal that are marked with
-  the legend."
-- A cover / transmittal letter on the first volume of every response (Volume 1, or the only
-  document), unless the solicitation forbids one. It sits right after the cover and almost never
-  counts against the page limit (check), so it costs nothing and is the first thing the
-  contracting officer reads. Contents: date, ATTN contracting officer and
-  specialist, REF solicitation, what is submitted (every volume), amendments acknowledged by
-  number and date, the statements the solicitation asks for (no conflicts of interest, terms
-  accepted, no exceptions, offer validity, subcontracting), the authorised negotiator's details,
-  signature block.
-- Required forms (representations, certifications, attachments) in an appendix, typed out with
-  their boxes (☐ / ☒), with the answers the company's files support filled in. A box only an
-  authorised official can tick is a fill-in.
-- Figures drawn as real graphics, with text big enough to read on the printed page (check with
-  `view_my_document`).
-- Every table and figure numbered and referred to in the text before it appears.
-- The few `[Insert …]` fill-ins bold with yellow highlight. Nothing else highlighted.
+A standard form (SF 30 amendment, SF 33, SF 1449, SF 18, DD 254) arrives as a PDF, usually with
+fields to type into. That PDF is the document. A Word table that looks like the form is not the
+form, and a contracting officer can reject it.
 
-## 4. Only if the company has no proposals to look at
-
-Then use a plain, conservative government-proposal layout: Times New Roman 12 pt (or what the
-solicitation sets), 1-inch margins, navy headings, a simple cover with the SUBMITTED TO / BY
-block, a running header with the company name and solicitation number, "Page N" in the footer,
-tables with a dark header row. Say in the JSON summary that no company format was available.
+1. `government_form_fields("<file name>")` lists every field: its page, name, kind, what the
+   government already typed there, and the words printed beside it (that is how you tell which
+   block "ContNameAdd" is).
+2. `fill_government_form("<file name>", {field: text, ...})` writes into those fields and keeps
+   the form as its own file, under the government's own file name, every page as it arrived.
+   That file is then your document: do not save `output.docx` as well, and do not rebuild,
+   merge, split or rename the form with `run_python`.
+3. Put in `values` only what identifies the company and is stated by its registration or the
+   plan: legal name and address, CAGE, UEI, telephone, and the solicitation's own numbers where
+   a block for them is empty. Leave the government's own entries alone.
+4. Leave OUT of `values` everything a person answers or attests: the signer's name and title,
+   signatures, dates signed, prices, discount terms, ticked boxes. The tool never writes a
+   signature and ignores a placeholder: an empty block is right, "[Insert name]" typed into a
+   government form is wrong. List each such block in `gaps` by its number and caption ("Block
+   15A: name and title of signer"), so the person completing it has the whole list.
+5. ONE FILE PER FORM, AS IT CAME. Two amendments are two files: call `fill_government_form`
+   once for each, and each is handed back under its own name. Never merge forms into one PDF,
+   never rename a form or its fields, never drop its pages. The contracting officer gets back
+   the same files that were posted, with the company's blocks completed.
+6. When the PDF has no fields (a scan), still hand it back with `fill_government_form(name, {})`,
+   and list in `gaps` what to write in each block.
+7. In `gaps`, name the form file each block belongs to ("Amendment 0002 file, Block 15A"), so
+   the person signing knows which file to open.

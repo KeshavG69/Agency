@@ -6,6 +6,7 @@ the chat and paragraph edits work on every one of them.
 from __future__ import annotations
 
 import threading
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -44,7 +45,7 @@ class PackageStore:
     def mark_building(self, organization_id: str, opportunity_id: str, stage: str) -> Optional[dict]:
         # The last scorecard stays on screen while a new package is built.
         return self.set(organization_id, opportunity_id,
-                        {"status": BUILDING, "stage": stage, "error": None, "stage_at": _now()})
+                        {"status": BUILDING, "stage": stage, "error": None, "stage_at": _now(), "beat_at": None})
 
     def claim_build(self, organization_id: str, opportunity_id: str, stage: str) -> bool:
         """Mark the package as building only if no build has it already, in one step, so two
@@ -54,7 +55,7 @@ class PackageStore:
                 {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING},
                  "plan_status": {"$ne": BUILDING}},
                 {"$set": {"status": BUILDING, "stage": stage, "error": None, "stage_at": _now(),
-                          "updated_at": _now()},
+                          "beat_at": None, "updated_at": _now()},
                  "$setOnInsert": {"created_at": _now()}},
                 upsert=True,
             )
@@ -74,7 +75,7 @@ class PackageStore:
                 {**self._key(organization_id, opportunity_id), "status": {"$ne": BUILDING},
                  "plan_status": {"$ne": BUILDING}},
                 {"$set": {"plan_status": BUILDING, "plan_stage": stage, "plan_error": None,
-                          "plan_stage_at": _now(), "updated_at": _now()},
+                          "plan_stage_at": _now(), "plan_beat_at": None, "updated_at": _now()},
                  "$setOnInsert": {"created_at": _now()}},
                 upsert=True,
             )
@@ -99,6 +100,35 @@ class PackageStore:
             {"$set": {**fields, "updated_at": _now()}},
         )
         return bool(r.matched_count)
+
+    # ---- is the run still alive? ----------------------------------------------------------
+    # A build sits on one stage for many minutes, so "the stage hasn't moved" can't tell a slow
+    # build from a dead one for over an hour. The worker instead stamps the row every few
+    # seconds while it runs; a stamp that stops means the worker died (see routers/package.py).
+
+    def start_beat(self, organization_id: str, opportunity_id: str, plan: bool = False) -> str:
+        """Begin a run's heartbeat and return the run's id. A later run takes a new id, so a
+        beat left over from the run before it stops on its own."""
+        run, pre = uuid.uuid4().hex[:12], "plan_" if plan else ""
+        self.set(organization_id, opportunity_id, {pre + "run": run, pre + "beat_at": _now()})
+        return run
+
+    def beat(self, organization_id: str, opportunity_id: str, run: str, plan: bool = False) -> bool:
+        """Stamp the row, only while this run is still the one building. False: stop beating."""
+        pre = "plan_" if plan else ""
+        r = self.rows.update_one(
+            {**self._key(organization_id, opportunity_id), pre + "status": BUILDING, pre + "run": run},
+            {"$set": {pre + "beat_at": _now()}})
+        return bool(r.matched_count)
+
+    def owns(self, organization_id: str, opportunity_id: str, run: str) -> bool:
+        """Whether this run is still the one building the bid. True when it can't be read: a
+        dropped database call must not stop a healthy build."""
+        try:
+            row = self.rows.find_one(self._key(organization_id, opportunity_id), {"status": 1, "run": 1}) or {}
+        except Exception:  # noqa: BLE001
+            return True
+        return row.get("status") == BUILDING and row.get("run") == run
 
     def stage(self, organization_id: str, opportunity_id: str, stage: str) -> None:
         self.set(organization_id, opportunity_id, {"stage": stage, "stage_at": _now()})

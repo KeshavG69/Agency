@@ -136,7 +136,24 @@ def get_my_organization(current_user: dict = Depends(get_current_user)):
     org = get_organization_crud().get_by_id(current_user["organization_id"])
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
-    return _with_workflow(org)
+    return _with_workflow(_current_registration(org))
+
+
+def _current_registration(org: dict) -> dict:
+    """Show the registration the agents are reading, not the copy saved when the UEI was looked
+    up: after the company renews on SAM.gov the two differed, and Settings gave one expiry date
+    while the proposals gave another (2027-01-01). Only the cache is read here, never SAM.gov."""
+    from utils.sam_gov import entity_peek
+
+    fresh = entity_peek(org.get("uei") or "")
+    if fresh and fresh != org.get("company_details"):
+        try:
+            get_mongodb_client().get_database().organizations.update_one(
+                {"_id": org["_id"]}, {"$set": {"company_details": fresh}})
+        except Exception as exc:  # noqa: BLE001 — showing it matters more than saving it
+            logger.warning("Couldn't save the refreshed registration: %s", exc)
+        org = {**org, "company_details": fresh}
+    return org
 
 
 @router.patch("/me")

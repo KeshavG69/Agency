@@ -59,6 +59,34 @@ def to_write(items: list[dict], written: dict, plan_hash: str, fresh: bool, done
             or not any(f.get("generated") for f in i.get("files") or [])]
 
 
+_BEAT_SECONDS = 20
+# Part of every grade's mark. Raise it when the grader's rules change, so a bid graded under the
+# old rules is graded again at its next build instead of keeping a score the rules no longer give.
+GRADER_RULES = "2027-01-01f a blank is not an answer; whole documents read; limits with exclusions"
+
+
+def keep_alive(organization_id: str, opportunity_id: str, plan: bool = False) -> str:
+    """Stamp the package row every few seconds for as long as this run is the one building it.
+    The thread dies with the worker, which is the point: a stamp that stops is a dead build.
+    It ends by itself when the run finishes, fails or is replaced."""
+    import threading
+
+    pkg = get_package_store()
+    run = pkg.start_beat(organization_id, opportunity_id, plan)
+
+    def loop() -> None:
+        while True:
+            time.sleep(_BEAT_SECONDS)
+            try:
+                if not pkg.beat(organization_id, opportunity_id, run, plan):
+                    return
+            except Exception:  # noqa: BLE001 — a dropped database call must not end the beat
+                logger.debug("Package heartbeat missed for %s", opportunity_id)
+
+    threading.Thread(target=loop, daemon=True, name=f"beat-{opportunity_id[-6:]}").start()
+    return run
+
+
 def settle_plan(organization_id: str, opportunity_id: str, opp: dict, source: str,
                 employee_email: str | None, prev: dict, fresh: bool, stage, timings: dict):
     """The rounds as read and the one plan every document is written from: the stored ones when
@@ -96,6 +124,36 @@ def settle_plan(organization_id: str, opportunity_id: str, opp: dict, source: st
     return bid, plan, proof, False
 
 
+def sync_checklist(organization_id: str, opportunity_id: str, bid: dict) -> tuple[dict, int]:
+    """Make the checklist hold the documents the rounds ask for, and return (the row, how many
+    of its first lines Collecct writes). Called as soon as the plan is settled AND again by the
+    build: the list used to change only when the build began, so the count on screen went 11,
+    then 17, while a person was already working from it (2027-01-01)."""
+    from agent.bid_package import _jobs, company_lines
+
+    jobs, _ = _jobs(bid)
+    wanted = []
+    for j in jobs:
+        item, phase = j["item"], j["phase"]
+        detail = item.get("detail") or ""
+        if j["draft_only"]:
+            # These words are part of each form line's mark (item_mark): changing them makes every
+            # existing bid rewrite its forms at the next build, over any edits people made. The rule
+            # for a form the government supplies as a PDF is given to the writer at run time instead
+            # (agent/document_writer.write_with_skill).
+            detail += ("\n\nThis is a government form only the company can answer and sign. Reproduce the form "
+                       "faithfully, fill in the company's identifying details from the plan, and leave every "
+                       "answer, attestation, date and signature as a blank. Never tick a box or state an answer.")
+        wanted.append({"title": item["title"], "kind": item.get("kind", "other"),
+                       "production": item.get("production", "write"), "detail": detail,
+                       "page_limit": item.get("page_limit"), "format": item.get("format"),
+                       "source_ref": item.get("source_ref"), "phase": phase.get("name"),
+                       "phase_order": phase.get("order"), "due_now": bool(phase.get("due_now")),
+                       "output": item.get("output"), "needs_restricted": bool(item.get("needs_restricted"))})
+    row = get_requirements_store().sync_package(organization_id, opportunity_id, wanted, company_lines(bid)) or {}
+    return row, len(wanted)
+
+
 @celery_app.task(bind=True, name="package.plan", max_retries=0)
 def plan_package_task(self, opportunity_id: str, organization_id: str,
                       employee_email: str | None = None, fresh: bool = False) -> dict:
@@ -108,6 +166,7 @@ def plan_package_task(self, opportunity_id: str, organization_id: str,
         pkg.plan_done(organization_id, opportunity_id, "This bid could not be found.")
         return {"opportunity_id": opportunity_id, "skipped": "not found"}
     try:
+        keep_alive(organization_id, opportunity_id, plan=True)
         source = req.source_text(organization_id, opportunity_id)
         if not source.strip():
             pkg.plan_done(organization_id, opportunity_id,
@@ -115,8 +174,9 @@ def plan_package_task(self, opportunity_id: str, organization_id: str,
             return {"opportunity_id": opportunity_id, "status": "failed"}
         prev = pkg.get(organization_id, opportunity_id, full=True) or {}
         timings: dict[str, int] = {}
-        settle_plan(organization_id, opportunity_id, opp, source, employee_email, prev, fresh,
-                    lambda text: pkg.plan_stage(organization_id, opportunity_id, text), timings)
+        bid, *_ = settle_plan(organization_id, opportunity_id, opp, source, employee_email, prev, fresh,
+                              lambda text: pkg.plan_stage(organization_id, opportunity_id, text), timings)
+        sync_checklist(organization_id, opportunity_id, bid)
         pkg.plan_done(organization_id, opportunity_id)
         return {"opportunity_id": opportunity_id, "status": "ready", **timings}
     except Exception as exc:  # noqa: BLE001
@@ -152,6 +212,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
     timings: dict[str, int] = {}
     t0 = time.time()
     try:
+        run = keep_alive(organization_id, opportunity_id)
         source = req.source_text(organization_id, opportunity_id)
         if not source.strip():
             pkg.mark_failed(organization_id, opportunity_id,
@@ -176,23 +237,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
         plan_hash = _hash(plan_text(plan) + team)
 
         jobs, theirs = _jobs(bid)
-        wanted = []
-        for j in jobs:
-            item, phase = j["item"], j["phase"]
-            detail = item.get("detail") or ""
-            if j["draft_only"]:
-                detail += ("\n\nThis is a government form only the company can answer and sign. Reproduce the form "
-                           "faithfully, fill in the company's identifying details from the plan, and leave every "
-                           "answer, attestation, date and signature as a blank. Never tick a box or state an answer.")
-            wanted.append({"title": item["title"], "kind": item.get("kind", "other"),
-                           "production": item.get("production", "write"), "detail": detail,
-                           "page_limit": item.get("page_limit"), "format": item.get("format"),
-                           "source_ref": item.get("source_ref"), "phase": phase.get("name"),
-                           "phase_order": phase.get("order"), "due_now": bool(phase.get("due_now")),
-                           "output": item.get("output"), "needs_restricted": bool(item.get("needs_restricted"))})
-        from agent.bid_package import company_lines
-
-        row = req.sync_package(organization_id, opportunity_id, wanted, company_lines(bid)) or {}
+        row, count = sync_checklist(organization_id, opportunity_id, bid)
         # sync_package lists the package's documents first, in the order asked for. By position,
         # not by title: a line that was already on the checklist keeps its own title, so a lookup
         # by the plan's title silently left that document out of the build.
@@ -201,7 +246,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
         from tasks.pricing_tasks import price_with_build
 
         price_with_build(organization_id, opportunity_id, employee_email)
-        mine = [i["id"] for i in (row.get("items") or [])[:len(wanted)]]
+        mine = [i["id"] for i in (row.get("items") or [])[:count]]
         by_id = {i["id"]: i for i in row.get("items") or []}
         written_from = dict(prev.get("written_from") or {})
         todo = to_write([by_id[i] for i in mine], written_from, plan_hash, fresh, WRITTEN)
@@ -225,6 +270,12 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             # one-page form (2026-12-24). It is put aside and written after the others are done
             # (alone=True), when nothing holds credit and only an empty account can refuse it.
             now, tied_up = None, False
+            # A build declared dead (its stamps stopped for five minutes) may only have been
+            # stalled. If someone has since pressed "Try again", that build owns the bid now: this
+            # one must not write a second copy beside it.
+            if not pkg.owns(organization_id, opportunity_id, run):
+                logger.warning("Package: build %s no longer owns %s, not writing %s", run, opportunity_id, item_id)
+                return
             for attempt in range(1, (3 if alone else 2) + 1):
                 tied_up = False
                 try:
@@ -297,7 +348,7 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             if not docs:
                 continue
             name, key = phase.get("name"), f"round_{phase.get('order')}"  # the name is a model's words
-            mark = _hash(settings.GRADER_MODEL, plan_hash, sorted(marks[k] for k, _, _ in docs))
+            mark = _hash(settings.GRADER_MODEL, GRADER_RULES, plan_hash, sorted(marks[k] for k, _, _ in docs))
             if reviewed.get(key) == mark and name in old_grades:
                 grades.append(old_grades[name])
                 now_reviewed[key] = mark
@@ -305,12 +356,15 @@ def build_package_task(self, opportunity_id: str, organization_id: str,
             try:
                 if library is None:
                     library = library_texts(organization_id, employee_email)
+                graded = {k for k, _, _ in docs}
+                beside = [(p.name, i.get("title") or "") for k, (p, i) in files.items()
+                          if k not in graded and i.get("phase") == phase.get("name")]
                 grades.append(grade_phase([p for _, p, _ in docs], [i for _, _, i in docs], phase, bid,
-                                          proven, library))
+                                          proven, library, beside=beside))
                 now_reviewed[key] = mark
             except Exception:  # noqa: BLE001
                 logger.exception("Package: couldn't grade %s", name)
-        all_mark = _hash(settings.GRADER_MODEL, plan_hash, sorted(marks.values()))
+        all_mark = _hash(settings.GRADER_MODEL, GRADER_RULES, plan_hash, sorted(marks.values()))
         if reviewed.get("all") == all_mark and prev.get("clashes") is not None:
             clashes = prev["clashes"]
             now_reviewed["all"] = all_mark

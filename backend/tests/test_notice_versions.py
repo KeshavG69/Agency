@@ -91,6 +91,6 @@ def test_a_zip_attachment_is_offered_file_by_file(monkeypatch, tmp_path):
     monkeypatch.setattr(httpx, "get", lambda url, **kw: _Zip())
     opp = {"source": "sam.gov", "notice_id": "n"}
     assert [f["name"] for f in dw._bid_files(opp)] == ["Templates.zip / Abstract Template.docx"]
-    _, open_file = dw.bid_tools(opp, tmp_path)
+    _, open_file, *_ = dw.bid_tools(opp, tmp_path)
     open_file("Abstract Template.docx")
     assert (tmp_path / "bid" / "Abstract Template.docx").read_bytes() == b"docx-bytes"

@@ -69,7 +69,12 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
     const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
     toast(typeof detail === "string" ? detail : fallback);
   };
-  const refresh = () => qc.invalidateQueries({ queryKey: queryKeys.subcontractors(opp.id) });
+  // Adding or changing a subcontractor makes folders and files in the bid's storage, so the
+  // documents column is read again too: it kept saying "no folder yet" after one was made.
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: queryKeys.sharePointFiles(opp.id) });
+    return qc.invalidateQueries({ queryKey: queryKeys.subcontractors(opp.id) });
+  };
 
   const save = useMutation({
     mutationFn: async () => {
@@ -206,9 +211,13 @@ export function SubcontractorsTab({ opp }: { opp: Opportunity }) {
             </button>
           </div>
           <label className="req-field soln-field">
-            Notes
-            <textarea className="soln-input" rows={2} value={form.notes} maxLength={4000}
+            Notes about them
+            <textarea className="soln-input" rows={3} value={form.notes} maxLength={4000}
+              placeholder="What you know about this company: what they are good at, work you have done together."
               onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            <span className="req-muted subc-up-note">
+              The writers read this. It is also saved as a text file in their folder.
+            </span>
           </label>
           {editing === "new" && (
             <div className="req-field soln-field">
@@ -329,7 +338,8 @@ function SubCard({ opp, sub, onEdit, onAgreement, onRemove, onFolder, folderBusy
         {sub.notes && (<><dt>Notes</dt><dd>{sub.notes}</dd></>)}
       </dl>
 
-      <SubcontractorKnown opp={opp} sub={sub} />
+      {/* Keyed by company: switching tabs must not show the last company's files while this one's load. */}
+      <SubcontractorKnown key={sub.id} opp={opp} sub={sub} />
 
       <div className="soln-section">
         <div className="req-head">

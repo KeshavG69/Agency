@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useRef } from "react";
 
 export type RecordSection<K extends string = string> = {
   key: K;
@@ -43,10 +43,21 @@ export default function RecordLayout<K extends string>({
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  // Folded to one column, this is the scroller: the header scrolls away and the tabs pin to its
+  // top. Changing tab then starts the new view at its beginning, not wherever the last one was.
+  const body = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const select = (k: K) => {
+    onSelect(k);
+    const b = body.current;
+    const g = grid.current;
+    if (b && g && b.scrollHeight > b.clientHeight && b.scrollTop > g.offsetTop) b.scrollTop = g.offsetTop;
+  };
   return (
     <div className="record">
+      <div className="record-body" ref={body}>
       {header}
-      <div className={`record-grid ${rail ? "" : "no-rail"}`}>
+      <div className={`record-grid ${rail ? "" : "no-rail"}`} ref={grid}>
         <nav className="record-nav" aria-label="Sections">
           {sections.map((s) => (
             <Fragment key={s.key}>
@@ -54,7 +65,7 @@ export default function RecordLayout<K extends string>({
               <button
                 className={`rn-item ${active === s.key ? "on" : ""}`}
                 aria-current={active === s.key ? "true" : undefined}
-                onClick={() => onSelect(s.key)}
+                onClick={() => select(s.key)}
               >
                 <span className="rn-label">{s.label}</span>
                 {s.count ? <span className="rn-count">{s.count}</span> : null}
@@ -67,6 +78,7 @@ export default function RecordLayout<K extends string>({
           {children}
         </div>
         {rail && <aside className="record-rail">{rail}</aside>}
+      </div>
       </div>
       {footer}
     </div>

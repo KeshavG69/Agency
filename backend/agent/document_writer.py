@@ -37,6 +37,7 @@ from agent.standards_reviewer import web_search_tool
 from app.settings import settings
 from client.llm_client import CACHE_BREAK, get_chat_llm_agno
 from utils.library_tools import library_tools
+from utils.team import subcontractor_tools
 
 logger = logging.getLogger(__name__)
 
@@ -95,21 +96,30 @@ def _pick(spec: str, total: int) -> list[int]:
     return list(dict.fromkeys(picked))[:_VIEW_PAGES]
 
 
+# PDFium is not thread-safe: two threads inside it at once corrupt its memory and the whole worker
+# process dies (seen 2027-01-01: "free to empty or invalid chunk" in FPDF_LoadPage while several
+# writers of one package looked at their pages at the same moment; the worker vanished and the
+# last documents were never written). The writers run as threads of one worker, so every call
+# into PDFium goes through this one lock. Rendering six pages takes a second or two.
+_PDFIUM = threading.Lock()
+
+
 def _page_images(pdf: Path, pages: str) -> tuple[list[Image], list[int], int]:
     """Render the chosen pages as JPEG images. Returns (images, 1-based pages shown, total)."""
     import pypdfium2 as pdfium
-    doc = pdfium.PdfDocument(str(pdf))
-    try:
-        total = len(doc)
-        idx = _pick(pages, total)
-        images = []
-        for i in idx:
-            buf = io.BytesIO()
-            doc[i].render(scale=_VIEW_DPI / 72).to_pil().convert("RGB").save(buf, "JPEG", quality=70)
-            images.append(Image(content=buf.getvalue(), format="jpeg"))
-        return images, [i + 1 for i in idx], total
-    finally:
-        doc.close()
+    with _PDFIUM:
+        doc = pdfium.PdfDocument(str(pdf))
+        try:
+            total = len(doc)
+            idx = _pick(pages, total)
+            images = []
+            for i in idx:
+                buf = io.BytesIO()
+                doc[i].render(scale=_VIEW_DPI / 72).to_pil().convert("RGB").save(buf, "JPEG", quality=70)
+                images.append(Image(content=buf.getvalue(), format="jpeg"))
+            return images, [i + 1 for i in idx], total
+        finally:
+            doc.close()
 
 
 def _layout(path: Path) -> dict:
@@ -343,9 +353,16 @@ def _bid_files(opp: dict) -> list[dict]:
     return out
 
 
-def bid_tools(opp: dict, workdir: Path, on_call=None):
-    """The solicitation's own files, so the writer can find and use a form the government supplies."""
+def bid_tools(opp: dict, workdir: Path, on_call=None, forms: dict[str, bytes] | None = None):
+    """The solicitation's own files, so the writer can find and use a form the government supplies.
+
+    `forms` collects every government PDF form handed back by fill_government_form, as
+    {the government's own file name: the filled file}. It is the ONLY way such a form becomes
+    the writer's document: one file per form, under the name it arrived with, exactly as it
+    arrived except for the blocks typed in. A file the writer builds, merges or renames itself is
+    never taken for a government form."""
     files: list[dict] | None = None
+    forms = forms if forms is not None else {}
 
     def _files() -> list[dict]:
         nonlocal files
@@ -415,7 +432,90 @@ def bid_tools(opp: dict, workdir: Path, on_call=None):
         msg = f"Saved as {rel} (open it with run_python)." + (f" Pages {shown} of {total} attached as images." if images else "")
         return ToolResult(content=msg, images=images) if images else msg
 
-    return [list_bid_files, open_bid_file]
+    def _pdf(name: str) -> tuple[dict, Path] | str:
+        f = next((x for x in _files() if x["name"] == name), None) or \
+            next((x for x in _files() if name.lower() in x["name"].lower()), None)
+        if not f:
+            return "No such file. Use list_bid_files for the exact names."
+        try:
+            path = _fetch(f)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("government form %s: %s", name, exc)
+            return "Couldn't download that file."
+        if path.suffix.lower() != ".pdf":
+            return ("That file is not a PDF. Open a Word or Excel form with open_bid_file and fill it "
+                    "with run_python instead.")
+        return f, path
+
+    def government_form_fields(name: str) -> str:
+        """For a form the government supplies as a PDF (SF 30, SF 33, SF 1449, SF 18, DD forms):
+        list every field you can type into, as `page | field name | kind | what is in it now |
+        the words printed beside it`. Call this before fill_government_form. A PDF with no fields
+        (a scan or a flat print) says so: it is still the form to hand back, unfilled."""
+        got = _pdf(name)
+        if isinstance(got, str):
+            return got
+        f, path = got
+        if on_call:
+            on_call("bid", f"form fields {f['name']}", None)
+        from utils import pdf_forms
+
+        found = pdf_forms.fields(path.read_bytes())
+        if not found:
+            return (f"{f['name']} has no fields to type into ({pdf_forms.page_count(path.read_bytes())} pages). "
+                    "It is still the government's form: hand it back with fill_government_form(name, {}) "
+                    "and list in `gaps` what the signer must write in each block.")
+        return "\n".join(
+            f"p{x['page']} | {x['name']} | {x['kind']}"
+            + (f" (on = {x['options'][0]})" if x["kind"] == "checkbox" and x["options"] else "")
+            + f" | {x['value'][:60]!r} | {x['label']}" for x in found)
+
+    def fill_government_form(name: str, values: dict[str, str]) -> str:
+        """Hand back the government's OWN PDF form as your document, with the company's blocks
+        typed into its fields. The form is kept exactly as it arrived: the same file, the same
+        name, every page, every field. Only the fields you name are written.
+
+        One call per form file. Two amendments are two files and two calls; each is handed back
+        as its own file. Never merge forms, never rename a form or its fields, and do not build
+        the form again in Word or with run_python: what this tool saves IS the document.
+
+        values: {field name from government_form_fields: text}. Fill ONLY what identifies the
+        company and what the plan or the company's registration states (name and address, CAGE,
+        UEI, telephone, the solicitation's own numbers where a block is empty). Leave every
+        answer, attestation, price, date-signed and signature field OUT of `values`: a person
+        completes and signs those, and you list each one in `gaps`. Never type a placeholder such
+        as "[Insert name]" into the form. Leave what the government already filled as it is."""
+        got = _pdf(name)
+        if isinstance(got, str):
+            return got
+        f, path = got
+        if on_call:
+            on_call("bid", f"fill form {f['name']}", None)
+        from utils import pdf_forms
+
+        try:
+            data, report = pdf_forms.fill(path.read_bytes(), values or {})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("fill_government_form %s: %s", name, exc)
+            return ("Couldn't write into that PDF. Build the document with run_python instead and say in "
+                    "your notes that the government's form could not be filled.")
+        own_name = Path(f.get("save_as") or f["name"]).name
+        forms[own_name] = data
+        said = [f'Kept "{own_name}": the government\'s own form, {report["pages"]} page(s), as its own file. '
+                f"{len(forms)} form file(s) are now your document."]
+        if not report["fillable"]:
+            said.append("It has no fields to type into, so it is handed back unfilled. List in `gaps` what the "
+                        "signer must write in each block.")
+        if report["filled"]:
+            said.append("Filled: " + ", ".join(report["filled"]) + ".")
+        if report["skipped"]:
+            said.append("Left empty on purpose (a signature or a placeholder): " + ", ".join(report["skipped"])
+                        + ". List each in `gaps`.")
+        if report["unknown"]:
+            said.append("No such field, nothing written: " + ", ".join(report["unknown"]) + ".")
+        return " ".join(said)
+
+    return [list_bid_files, open_bid_file, government_form_fields, fill_government_form]
 
 
 # ---- one cache for all the writers of a bid -------------------------------------------------
@@ -447,6 +547,15 @@ def _head_start(key: str) -> threading.Event | None:
             return _LEADERS[key][0]
     had[0].wait(_LONGEST_WAIT)
     return None
+
+
+def _summary_of(result) -> dict:
+    text = str(getattr(result, "content", None) or "")
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        return json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return {"raw": text[:3000]}
 
 
 def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict, source_text: str,
@@ -528,8 +637,16 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
            if item.get("needs_restricted") else "")
         + f"TODAY: {__import__('datetime').date.today():%B %-d, %Y}\n"
         + (f"\nWHAT THE PERSON REVIEWING THIS TOLD YOU (treat as true, follow it):\n{notes}\n" if notes else "")
-        + f"\nWrite the document and save {output} with run_python. Then reply with the JSON summary."
+        + f"\nWrite the document and save {output} with run_python. "
+        + ("If the government supplies THIS form as a PDF among the solicitation's files, do not rebuild it: "
+           "call government_form_fields, then fill_government_form once for each form file. Each is handed "
+           "back as its own file under the government's own name; never merge or rename them. "
+           "That is what \"reproduce the form faithfully\" means when the form itself is supplied, and it "
+           "comes before any other instruction about how to lay this document out. "
+           if item.get("output") == "form" else "")
+        + "Then reply with the JSON summary."
     )
+    forms: dict[str, bytes] = {}  # government PDF forms handed back, by their own file names
     agent = Agent(
         name="DocumentWriter",
         model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=settings.WRITER_MAX_TOKENS,
@@ -539,7 +656,9 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
                web_search_tool(lambda q: on_search and on_search("web", q, None), limit=15),
                *document_tools(organization_id, employee_email, workdir, on_search, output,
                                max_looks=2 if later else None),
-               *bid_tools(opp, workdir, on_search)],
+               *bid_tools(opp, workdir, on_search, forms=forms),
+               # Only when the bid's plan names subcontractors (a bid without them gets no such tools).
+               *(subcontractor_tools(organization_id, str(opp.get("id") or ""), on_search) if plan else [])],
         instructions=instructions,
         additional_context=context,
         tool_call_limit=80,
@@ -565,12 +684,13 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
     if getattr(result, "status", None) == RunStatus.error:
         raise RuntimeError(f"The writer's run failed: {str(result.content or '')[:500]}")
     text = str(result.content or "")
-    m = re.search(r"\{.*\}", text, re.S)
-    try:
-        summary = json.loads(m.group(0)) if m else {}
-    except ValueError:
-        summary = {"raw": text[:3000]}
+    summary = _summary_of(result)
     out = workdir / output
+    if forms:
+        # The government's own PDF forms are the document, one file each: whatever else the
+        # writer built beside them (a Word copy, a merged PDF) is not.
+        return {"docx": next(iter(forms.values())), "forms": list(forms.items()), "summary": _summary_of(result),
+                "workdir": str(workdir), "output": "output.pdf"}
     if not out.exists():  # the only trace of WHY: a refusal, a question back, or a turn that just ended
         last = next((m for m in reversed(result.messages or []) if getattr(m, "role", "") == "assistant"), None)
         used = getattr(result, "metrics", None)

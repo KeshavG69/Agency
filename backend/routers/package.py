@@ -16,6 +16,17 @@ _STUCK = timedelta(minutes=75)  # a build that hasn't moved a stage in this long
 # The same, for a solution being settled on its own. Not shorter: a plan run sits on one stage for
 # its whole model call, and freeing one that is still alive lets a build pay for a second plan.
 _PLAN_STUCK = _STUCK
+# A running build stamps its row every 20 seconds (tasks/package_tasks.keep_alive). Five minutes
+# without a stamp is a dead worker, not a slow model call. Until the worker has picked the build
+# up there is no stamp yet, and the long limit above still applies.
+_SILENT = timedelta(minutes=5)
+
+
+def _dead(row: dict, pre: str, limit: timedelta) -> bool:
+    if row.get(pre + "status") != BUILDING:
+        return False
+    beat = row.get(pre + "beat_at")
+    return _old(beat, _SILENT) if beat else _old(row.get(pre + "stage_at"), limit)
 
 
 def _old(at, limit: timedelta) -> bool:
@@ -28,10 +39,11 @@ def _old(at, limit: timedelta) -> bool:
 def _row(org: str, opportunity_id: str) -> dict:
     store = get_package_store()
     row = store.get(org, opportunity_id) or {"status": None}
-    if row.get("status") == BUILDING and _old(row.get("stage_at"), _STUCK):
-        store.mark_failed(org, opportunity_id, "The build was interrupted (the server restarted). Build it again.")
+    if _dead(row, "", _STUCK):
+        store.mark_failed(org, opportunity_id, "The build was interrupted (the server restarted). Build it again. "
+                                               "Documents already written are kept.")
         row = store.get(org, opportunity_id) or row
-    if row.get("plan_status") == BUILDING and _old(row.get("plan_stage_at"), _PLAN_STUCK):
+    if _dead(row, "plan_", _PLAN_STUCK):
         store.plan_done(org, opportunity_id, "Building the solution was interrupted (the server restarted). Build it again.")
         row = store.get(org, opportunity_id) or row
     return row

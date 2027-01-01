@@ -145,6 +145,58 @@ def _file_solicitation_docs(org: str, opportunity_id: str, pointer: dict, crm) -
     return filed
 
 
+_MAX_SAM_FILE = 60 * 1024 * 1024
+
+
+def _file_sam_docs(org: str, opportunity_id: str, opp: dict, pointer: dict, crm) -> int:
+    """Copy the solicitation files SAM.gov holds for this bid into its 'Solicitation' folder.
+
+    A bid added from a SAM.gov link (or found by the daily scan) had its files read for their
+    text and nothing else, so the folder stayed empty and people went back to SAM.gov for the
+    RFQ (2027-01-01). Only the files chosen for reading are copied. Idempotent: a file already
+    recorded for this bid is skipped. Best-effort per file, like the uploads above."""
+    import httpx
+
+    from utils.file_store import file_to_bid_subfolder
+    from utils.sam_documents import _HEADERS, DOWNLOAD_URL
+
+    # Every file the government posted and a person can open, not only the ones the Analyst's
+    # first read had room for: "Personnel Qualifications" and "Labor Mix" were left out of the
+    # folder for being ninth and tenth on the list. Links, withdrawn files, older versions and
+    # files SAM.gov won't hand over are the only ones skipped.
+    def _files_it(a: dict) -> bool:
+        why = str(a.get("reason") or "")
+        return bool(a.get("selected")) or why.startswith(("over the ", "boilerplate", "could not be read"))
+
+    wanted = [a for a in ((opp.get("sam_documents") or {}).get("attachments") or [])
+              if _files_it(a) and a.get("resource_id") and a.get("name")]
+    if not wanted:
+        return 0
+    have = {d.get("title") for d in crm.list_documents(opportunity_id) if d.get("agent_id") == "sam_gov"}
+    filed = 0
+    for a in wanted:
+        if a["name"] in have or (a.get("size") or 0) > _MAX_SAM_FILE:
+            continue
+        try:
+            resp = httpx.get(DOWNLOAD_URL.format(rid=a["resource_id"]), headers=_HEADERS,
+                             timeout=120, follow_redirects=True)
+            resp.raise_for_status()
+            if not resp.content or len(resp.content) > _MAX_SAM_FILE:
+                continue
+            sp = file_to_bid_subfolder(org, pointer, "Solicitation", a["name"], resp.content)
+            if sp and sp.get("sharepoint_url"):
+                doc_id = crm.create_document(opportunity_id, agent_id="sam_gov", doc_type="solicitation",
+                                             title=a["name"], url=sp["sharepoint_url"])
+                crm.update_document(doc_id, status="filed", sharepoint_url=sp["sharepoint_url"],
+                                    sharepoint_item_id=sp.get("sharepoint_item_id"))
+                filed += 1
+        except Exception as exc:  # noqa: BLE001 — one file must not fail the folder
+            logger.warning("Filing SAM.gov file %s for %s failed: %s", a.get("name"), opportunity_id, exc)
+    if filed:
+        logger.info("Filed %d SAM.gov file(s) into the Solicitation folder for opp %s", filed, opportunity_id)
+    return filed
+
+
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=30, name="sharepoint.provision_bid")
 def provision_bid_folders_task(self, organization_id: str, opportunity_id: str) -> dict:
     """Create the SharePoint Bid folder tree for one opportunity, store the pointer, and file the
@@ -184,4 +236,5 @@ def provision_bid_folders_task(self, organization_id: str, opportunity_id: str) 
     # File the opp's uploaded solicitation docs into the Solicitation subfolder (idempotent, so it
     # also catches up an opp whose folder already existed before this behavior). Best-effort.
     filed = _file_solicitation_docs(org, opportunity_id, pointer, crm)
+    filed += _file_sam_docs(org, opportunity_id, opp, pointer, crm)
     return {"opportunity_id": opportunity_id, "folder": pointer.get("web_url"), "solicitation_docs_filed": filed}

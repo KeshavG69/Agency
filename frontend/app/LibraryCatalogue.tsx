@@ -38,16 +38,18 @@ const CATEGORIES = Object.keys(CATEGORY_LABEL) as LibraryCategory[];
 // because they answer the same question: which documents should I look at?
 type Filter = "all" | "review" | "problems" | LibraryCategory;
 
-// The three libraries: contracts we hold, what we've done before, and what we're producing now.
+// The libraries: contracts we hold, what we've done before, what we're producing now, and what
+// other companies gave us about themselves (never counted as our own work).
 const SHELVES = [
   { key: "active", label: "Active contracts" },
   { key: "past", label: "Past work" },
   { key: "output", label: "Current bids" },
+  { key: "subs", label: "Subcontractors" },
 ] as const;
 type Shelf = "all" | (typeof SHELVES)[number]["key"];
 
 const shelfOf = (d: LibraryDocument): Shelf =>
-  d.shelf === "output" ? "output" : d.category === "active_contract" ? "active" : "past";
+  d.shelf === "subcontractor" ? "subs" : d.shelf === "output" ? "output" : d.category === "active_contract" ? "active" : "past";
 
 /** A status with a bar under it: filled to `pct`, or sweeping when there's no number to show. */
 function Progress({ label, pct }: { label: string; pct?: number }) {

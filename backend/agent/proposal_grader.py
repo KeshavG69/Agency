@@ -87,6 +87,15 @@ def read_file(path: Path) -> dict:
     # A Word file LibreOffice can't convert is still read (its text, as Word holds it); only its
     # page count is unknown, and 0 pages never fails a limit that a person must then check.
     out.update(text="\n\n".join(f"--- page {n} ---\n{t}" for n, t in enumerate(pages, 1)), pages=len(pages))
+    if ext == ".pdf":  # what was typed into a form's fields is not in the pages' own text
+        try:
+            from utils import pdf_forms
+
+            typed = pdf_forms.filled_text(path.read_bytes())
+            if typed:
+                out["text"] += "\n\n" + typed
+        except Exception:  # noqa: BLE001
+            pass
     if ext == ".docx":
         # A PDF's text runs ACROSS a table's columns line by line, so the words of one cell are
         # never together: an innovation table read that way can't be quoted, and every finding
@@ -122,6 +131,15 @@ def _docx_text(d) -> str:  # noqa: ANN001
 
 # ---- what code can measure ---------------------------------------------------------------
 
+# A limit that names parts which do not count, beyond a cover page.
+_LEFT_OUT = re.compile(r"(exclud\w*|not includ\w*|exclusive of|do(?:es)? not count|not count\w* (?:toward|against)|"
+                       r"outside the (?:page )?limit)(?![^.;]{0,25}\bcover (?:page|sheet)?\s*(?:[.;)]|$))", re.I)
+# How much of one document the reviewer is given. A 50-page volume with its appendices is about
+# 200,000 characters; at the old 90,000 the reviewer never saw the second half and marked what
+# it held (personnel, management, resumes) as thin or missing.
+_DOC_CHARS = 400_000
+
+
 def page_allowance(limit: str | None) -> tuple[int | None, int]:
     """(pages allowed, extra pages that don't count) read from a stated limit such as 'Maximum of
     seven (7) pages plus cover page'. (None, 0) when no number is stated."""
@@ -144,9 +162,17 @@ def measured_checks(doc: dict, item: dict, phase: dict) -> list[dict]:
     if n is not None:
         unit = "slides" if doc["kind"] == "pptx" else "pages"
         over = doc["pages"] > n + extra
-        checks.append({"check": f"Within the {unit} limit", "ok": not over,
+        # A limit that leaves parts out of the count (resumes, contents, a cross-reference table)
+        # can't be judged from the file's length: a 63-page volume with a 43-page body was
+        # reported as breaking a 50-page limit and as a reason for rejection (2027-01-01).
+        # Over the number with such a limit is for a person to count, not a failed rule.
+        partly = over and bool(_LEFT_OUT.search(item.get("page_limit") or ""))
+        checks.append({"check": f"Within the {unit} limit" if not partly else f"Count the {unit} that count toward the limit",
+                       "ok": None if partly else not over,
                        "detail": f"{doc['pages']} {unit} in the file; limit {n}" + (" plus a cover" if extra else "")
-                                 + f" (\"{(item.get('page_limit') or '')[:90]}\")"})
+                                 + f" (\"{(item.get('page_limit') or '')[:160]}\")"
+                                 + (". The limit leaves some parts out of the count, so the file's length alone "
+                                    "doesn't show whether it is met." if partly else "")})
     if doc.get("page_size") and re.search(r"8\.5\s*(x|by)\s*11", rules, re.I):
         checks.append({"check": "Page size 8.5 x 11", "ok": doc["page_size"] == (8.5, 11.0),
                        "detail": f"{doc['page_size'][0]} x {doc['page_size'][1]} inches"})
@@ -216,6 +242,10 @@ elements - for each document, every part the solicitation REQUIRES in it (from i
   text); blanks are counted separately.
 points - every line in "EACH LINE AN EVALUATOR CHECKS", by its id. "answered" = the documents say
   HOW, specifically. "thin" = mentioned or promised without the how. "missing" = not there.
+  Be the evaluator, not the author. A line is "answered" only if the text would earn the credit
+  as it stands today. It is "thin" when the how is generic (true of any contractor), when the
+  passage that answers it is a blank still to be filled ("[Insert ...]", a name or record to
+  come), or when it rests on a person, tool or experience the documents do not yet name.
 factors - each evaluation factor: strong, adequate or weak, why, and the passage that best shows it.
 flags - anything that could get the offer rejected or cost it trust:
   banned_content: CONTENT this round forbids that is actually in the documents (check NOT
@@ -256,7 +286,7 @@ def _judge(docs: list[dict], items: list[dict], phase: dict, bid: dict, measured
 
     required = "\n".join(f"- {i.get('title')}: {i.get('detail') or ''}" for i in items)
     body = "\n\n".join(f"===== DOCUMENT: {d['name']} ({d['pages']} {'slides' if d['kind'] == 'pptx' else 'pages'}) "
-                       f"=====\n{d['text'][:90000]}" for d in docs)
+                       f"=====\n{d['text'][:_DOC_CHARS]}" for d in docs)
     message = (
         f"ROUND: {phase.get('name')}\nFORMAT RULES: {phase.get('format_rules') or ''}\n"
         f"NOT ALLOWED IN THIS ROUND: {json.dumps(phase.get('prohibited') or [])}\n"
@@ -286,6 +316,10 @@ def _verify(j: Judgement, docs: list[dict]) -> int:
         # A quote taken across table cells or with a gap: every piece of it must be in the documents.
         parts = [_norm(x) for x in re.split(r"\s*(?:\||\.\.\.|…)\s*", q) if len(_norm(x)) >= 12]
         return len(parts) >= 2 and all(x in text for x in parts)
+    # An answer that is still a blank earns nothing yet, whatever the model made of it.
+    for p in j.points:
+        if p.status == "answered" and _BLANK.search(p.quote or ""):
+            p.status, p.note = "thin", (p.note + " The answer is still a blank for you to fill.").strip()
     dropped = 0
     for p in j.points:
         if p.status != "missing" and not has(p.quote):
@@ -394,8 +428,55 @@ _AI_DISCLOSURE = re.compile(r"collecct|using the model|disclosure statement|(?:A
 
 # ---- the scorecard -----------------------------------------------------------------------
 
+_BLANK = re.compile(r"\[\s*(?:insert|needs|check|tbd|to be|fill)\b[^\]]*\]|_{6,}", re.I)
+
+
+_PART_IDS = re.compile(r"\b(?:sf|dd|standard form|optional form|of)\s?\d+[a-z]?\b|\bsection [a-m]\b|"
+                       r"\battachment [a-z0-9]+\b|\bexhibit [a-z0-9]+\b")
+_PART_NOISE = {"signed", "completed", "complete", "form", "forms", "with", "from", "that", "this", "each",
+               "blocks", "block", "copy", "copies", "required", "offeror", "offerors"}
+
+
+def _same_file(a: str, b: str) -> bool:
+    return _norm(Path(a or "").stem) == _norm(Path(b or "").stem)
+
+
+def _own_file(part: str, title: str) -> bool:
+    """Whether a required part named `part` is the document titled `title`: the same form or
+    section number ("SF 33", "Section K"), or nearly all of its own words."""
+    p, t = _norm(part), _norm(Path(title or "").stem)
+    if not p or not t:
+        return False
+    ids = _PART_IDS.findall(p)
+    if ids:
+        return any(re.search(rf"\b{re.escape(i)}\b", t) for i in ids)
+    words = [w for w in p.split() if len(w) > 3 and w not in _PART_NOISE]
+    return len(words) >= 2 and sum(w in t.split() for w in words) / len(words) >= 0.75
+
+
+def _document(said: str, names: list[str]) -> str:
+    """The file a reviewer meant by a short name. It sometimes writes "Volume II" for
+    "Volume II - Solicitation, Offer and Award.docx"; the screens and the fix notes find a
+    document by its file name, and "Volume I" is also the start of II, III and IV, so a loose
+    match opened the wrong file. Exact first, then the one file whose name begins with those
+    words as whole words; otherwise left as it was."""
+    want = _norm(Path(said or "").stem if re.search(r"\.(docx|pdf|pptx)$", said or "", re.I) else said)
+    stems = {n: _norm(Path(n).stem) for n in names}
+    for n, stem in stems.items():
+        if stem == want:
+            return n
+    starts = [n for n, stem in stems.items() if want and stem.startswith(want + " ")]
+    return starts[0] if len(starts) == 1 else said
+
+
+def _name_documents(j: "Judgement", names: list[str]) -> None:
+    for thing in [*j.elements, *j.flags]:
+        thing.document = _document(thing.document, names)
+
+
 def grade_phase(files: list[Path], items: list[dict], phase: dict, bid: dict, proven: str = "",
-                library: list[tuple[str, str]] | None = None) -> dict:
+                library: list[tuple[str, str]] | None = None,
+                beside: list[tuple[str, str]] | None = None) -> dict:
     """Grade one round's files. `items` are that round's checklist items (matched to files by
     order when names differ); `bid` is agent.phase_plan.BidPhases as a dict. `proven` are the
     company facts already checked against its library (agent.master_plan.proven_facts).
@@ -410,6 +491,13 @@ def grade_phase(files: list[Path], items: list[dict], phase: dict, bid: dict, pr
                               for d in by_doc for c in d["checks"] if c["ok"] is not None
                               and c["check"] != "No blanks left to fill")
     j = _judge(docs, items, phase, bid, measured_text, proven)
+    _name_documents(j, [d["name"] for d in docs])
+    # A flag on a fill-in blank is not a finding: a blank claims nothing. The reviewer sometimes
+    # lists one anyway and says so in its own reason ("No flag: this is an explicit blank"). Done
+    # here, for every grading, not only when the company's library is at hand to check claims.
+    j.flags = [f for f in j.flags
+               if not re.match(r"\s*no flag\b", f.why or "", re.I)
+               and not _BLANK.fullmatch((f.quote or "").strip())]
     discarded = _verify(j, docs)
     if bid.get("ai_rules"):
         # The solicitation asks for an AI-use disclosure, and the writer's is a true statement of
@@ -428,6 +516,20 @@ def grade_phase(files: list[Path], items: list[dict], phase: dict, bid: dict, pr
     measured = [c for d in by_doc for c in d["checks"] if c["ok"] is not None]
     blanks = [c for d in by_doc for c in d["checks"] if c["check"] == "No blanks left to fill" and not c["ok"]]
     rule_checks = [c for c in measured if c["check"] != "No blanks left to fill"]
+    # A part that is handed in as its own file is not missing from the volume that lists it: a
+    # volume "containing" the SF 33 and Section K was marked short of both while each sat beside
+    # it as its own document (2027-01-01).
+    handed_in = [(d["name"], (items[n].get("title") if n < len(items) else "") or "") for n, d in enumerate(docs)]
+    # `beside`: (file name, title) of this round's files that are not graded here (forms a person
+    # signs). They are handed in all the same.
+    handed_in += list(beside or [])
+    for e in j.elements:
+        if e.present:
+            continue
+        home = next((name for name, title in handed_in
+                     if not _same_file(name, e.document) and (_own_file(e.name, title) or _own_file(e.name, name))), None)
+        if home:
+            e.present, e.quote = True, e.quote or f"(handed in as its own file: {home})"
     elements_missing = [e for e in j.elements if not e.present]
     to_confirm = [f for f in j.flags if f.kind == "attested_as_fact" and f.in_library]
     blockers = [f for f in j.flags if f.kind in ("banned_content", "attested_as_fact", "promise_for_others")

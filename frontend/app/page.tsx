@@ -604,6 +604,27 @@ function Console({ user }: { user: User }) {
     };
   }, [selectedId, qc]);
 
+  // A bid added a moment ago is still being read and analysed in the background. While the
+  // open bid carries that flag, ask again every few seconds, so its verdict, score and stage
+  // appear on the page by themselves instead of "Not analysed" staying until it is reopened.
+  const openIngestingId = selectedOpp?.ingesting ? selectedOpp.id : null;
+  useEffect(() => {
+    if (!openIngestingId) return;
+    const t = setInterval(() => {
+      fetchOpportunity(openIngestingId)
+        .then((o) => {
+          putOpp(o);
+          if (!o.ingesting) {
+            reload();
+            loadCounts();
+          }
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openIngestingId]);
+
   // NOTE: the localStorage filter cache that used to live here is gone. Filters are in the
   // URL now (see lib/pipeline-params.ts), which is both shareable and survives a reload — and
   // a localStorage restore running on mount would immediately fight the URL for control.
@@ -2159,7 +2180,7 @@ function Detail({
                 {!opp.bid_decision && (
                   <>
                     <span className="sep">·</span>
-                    <span className="badge none">Not analysed</span>
+                    <span className="badge none">{opp.ingesting ? "Being read and analysed…" : "Not analysed"}</span>
                   </>
                 )}
               </div>
@@ -2173,7 +2194,7 @@ function Detail({
               </div>
             )}
           </div>
-          <BidSteps progress={progress} onOpen={setTab} />
+          <BidSteps progress={progress} onOpen={setTab} onReview={tab === "scorecard"} />
         </div>
       }
       rail={
@@ -2216,7 +2237,12 @@ function Detail({
                   )}
                 </button>
               ) : progress.current.key === "review" ? (
-                <button className="btn primary" onClick={() => setTab("scorecard")}>
+                <button className="btn primary" onClick={() => {
+                  // Already on Review, or deep in another view: either way, land on the first finding.
+                  setTab("scorecard");
+                  requestAnimationFrame(() => requestAnimationFrame(() =>
+                    document.querySelector("[data-review-top]")?.scrollIntoView({ behavior: "smooth", block: "start" })));
+                }}>
                   {progress.toFix ? `Review ${progress.toFix} to fix` : "Review the drafts"}
                 </button>
               ) : progress.current.key === "price" ? (

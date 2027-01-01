@@ -2,7 +2,7 @@
 
 Replaces the old hardcoded single-company profile: each org's agents are grounded in
 THAT org's real registration data (legal name, NAICS, CAGE, location, status). The SAM.gov
-entity is cached in Redis forever and busted when the admin saves a new UEI. Falls
+entity is cached in Redis for a week (see utils/sam_gov.py) and busted when the admin saves a new UEI. Falls
 back to the org name (and the last-saved snapshot) when SAM.gov data isn't available.
 """
 from __future__ import annotations

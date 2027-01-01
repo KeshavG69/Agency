@@ -363,8 +363,16 @@ def _skill_line(kind: str, what: str, found: int | None) -> str:
         pages = w.replace("pages=", "")
         return f"Built the document ({pages} pages)" if pages and pages != "None" else "Built the document"
     if kind == "bid":
+        if w.startswith("form fields "):
+            return f"Read the fields of the government's form “{w.removeprefix('form fields ')}”"
+        if w.startswith("fill form "):
+            return f"Filled in the government's own form “{w.removeprefix('fill form ')}”"
         return "Checked the solicitation's files for a form to fill in" if w == "list files" else \
             f"Opened the solicitation's “{w.removeprefix('open ')}”"
+    if kind == "subcontractor":
+        return f"Looked up your subcontractor {w}" + (f": {found} file{'s' if found != 1 else ''} to read" if found else "")
+    if kind == "subcontractor_file":
+        return f"Read “{w}” from your subcontractor's files"
     if kind == "images":
         return f"Took your logo and pictures from “{w}”"
     return _search_line(kind, what, found)
@@ -450,7 +458,9 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
     beat()
     card = company_card(organization_id)
     gaps = [*_as_list(summary.get("gaps")), *_as_list(summary.get("to_verify"))]
-    ext = Path(output).suffix
+    if res.get("forms"):  # the government's own PDF forms, one file each
+        return _save_forms(organization_id, opportunity_id, item_id, row, item, res["forms"], gaps, rewrite, say)
+    ext = Path(res.get("output") or output).suffix  # ".pdf" when the government's own form was handed back
     if ext == ".docx":  # a deck has no Word paragraphs to check the address in
         text = "\n".join(p.text for p in Document(io.BytesIO(res["docx"])).paragraphs)
         gaps += _identity_check(text, card)
@@ -484,6 +494,45 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
     })
     logger.info("Proposal (skill writer): wrote %s (%d gap(s))", name, len(gaps))
     return {"item_id": item_id, "status": WRITTEN, "gaps": len(gaps)}
+
+
+def _save_forms(organization_id: str, opportunity_id: str, item_id: str, row: dict, item: dict,
+                forms: list[tuple[str, bytes]], gaps: list[str], rewrite: bool, say) -> dict:
+    """Save the government's own PDF forms as this line's files: ONE FILE PER FORM, each under
+    the name it came with from SAM.gov, exactly as it came except for the blocks typed in. Two
+    amendments are two files. They are never merged into one and never renamed (2027-01-01: the
+    writer had stitched two SF 30s into a single PDF and renamed their fields to do it)."""
+    from utils import bid_files, pdf_forms
+    from utils.scrub import clean_file
+
+    store = get_requirements_store()
+    files = item.get("files") or []
+    kept = [f for f in files if not f.get("generated")]
+    before = {f.get("title"): f for f in files if f.get("generated")}
+    made, pages = [], 0
+    for own_name, data in forms:
+        name = free_name(row, item_id, own_name)  # another line's file of the same name is never replaced
+        content = clean_file(name, data)
+        saved = bid_files.save(organization_id, opportunity_id, name, content,
+                               bid_files.subfolder_for(item.get("title")))
+        doc_id = bid_files.record(opportunity_id, "proposal_writer", "proposal", name, saved,
+                                  (before.get(name) or {}).get("id"))
+        made.append({"id": doc_id, "title": name, "size": len(content), "generated": True,
+                     "edit_url": saved["edit_url"]})
+        pages += pdf_forms.page_count(content)
+        say("step", f"Saved the government's form “{name}” to the bid's folder")
+    # Collecct never deletes from the bid's folder, so an earlier copy of this line stays there.
+    left = [t for t in before if t not in {m["title"] for m in made}]
+    if left:
+        gaps.append("These are now the government's own forms. Earlier copies are still in the bid's folder: "
+                    + ", ".join(f'"{t}"' for t in left) + ". Delete them there so they are not sent by mistake.")
+    names = "”, “".join(m["title"] for m in made)  # _summary puts the outer quotes on
+    say("ai", _summary(names, pages, None, gaps, rewrite))
+    store.edit_item(organization_id, opportunity_id, item_id, {
+        "files": [*kept, *made], "gen_status": WRITTEN, "gen_error": None, "gaps": gaps, "pages": pages})
+    logger.info("Proposal (skill writer): kept %d government form(s) for %s (%d gap(s))",
+                len(made), item.get("title"), len(gaps))
+    return {"item_id": item_id, "status": WRITTEN, "gaps": len(gaps), "forms": len(made)}
 
 
 def _search_line(kind: str, query: str, found: int | None) -> str:

@@ -26,7 +26,10 @@ from models.opportunity import Opportunity
 logger = logging.getLogger(__name__)
 
 _redis: redis.Redis | None = None
-_CACHE_KEY = "samgov:entity:{uei}"
+# v2: entries now expire. Under the first key they were kept forever, so a registration the
+# company renewed went on showing (and being written into proposals with) its old expiry date.
+_CACHE_KEY = "samgov:entity:v2:{uei}"
+_CACHE_SECONDS = 7 * 24 * 3600
 
 _KEY_IN_TEXT = re.compile(r"(api_key=)[^&\s'\"]+", re.I)
 
@@ -67,9 +70,9 @@ _FAIL_SECONDS = 15 * 60
 
 
 def entity_cached(uei: str) -> dict | None:
-    """SAM.gov entity for a UEI, cached in Redis FOREVER (no TTL).
+    """SAM.gov entity for a UEI, cached in Redis for a week.
 
-    Re-fetches from SAM.gov only on a cache miss or after `invalidate_entity()`.
+    Re-fetches from SAM.gov on a cache miss, after a week, or after `invalidate_entity()`.
     This is what the agents read (so a profile lookup is a single Redis GET).
     """
     uei = (uei or "").strip().upper()
@@ -103,10 +106,23 @@ def entity_cached(uei: str) -> dict | None:
             pass
         raise
     try:
-        _redis_client().set(key, json.dumps(details))  # no expiry = forever
+        _redis_client().set(key, json.dumps(details), ex=_CACHE_SECONDS)
     except Exception as exc:  # noqa: BLE001
         logger.warning("redis set failed: %s", exc)
     return details
+
+
+def entity_peek(uei: str) -> dict | None:
+    """The cached entity if there is one, never a call to SAM.gov: for a page load, which must
+    not wait on it."""
+    uei = (uei or "").strip().upper()
+    if not uei:
+        return None
+    try:
+        hit = _redis_client().get(_CACHE_KEY.format(uei=uei))
+        return json.loads(hit) if hit is not None else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def invalidate_entity(uei: str) -> None:

@@ -219,4 +219,16 @@ def import_from_link(opportunity_id: str, organization_id: str) -> dict:
             from tasks.analyst_tasks import analyze_opportunity_task  # lazy: avoid task import cycle
 
             analyze_opportunity_task.delay(opp, requested=True)
+            # Someone added this on purpose, exactly as with an upload: have the list of what to
+            # submit and the bid's folder ready, instead of stopping at the verdict with
+            # "Solicitation not read" until they click something (2027-01-01).
+            if res.get("chars"):
+                try:
+                    from tasks.requirements_tasks import queue_read
+                    from tasks.sharepoint_tasks import provision_bid_folders_task
+
+                    queue_read(opportunity_id, organization_id)
+                    provision_bid_folders_task.delay(organization_id, opportunity_id)
+                except Exception:  # noqa: BLE001 — the verdict is already on its way
+                    logger.exception("SAM link import: couldn't start the reading for %s", opportunity_id)
     return {"opportunity_id": opportunity_id, **res}
