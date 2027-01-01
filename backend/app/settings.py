@@ -211,6 +211,10 @@ class Settings(BaseSettings):
     # V4.1 Flash, the user's call (2026-12-10; $0.045/$0.25 per million tokens, 1M context,
     # tools). The old false gaps came from showing the model only three passages per
     # requirement, not from the model.
+    # Market intelligence for one bid (agent/market_agent.py): judgement over award records and
+    # the web, once per bid. GLM 5.3, the full model and not Flash (user's call, 2027-01-02: only
+    # the proposal writer gets Sonnet). Via OpenRouter: $0.08/M in, $1.55/M out.
+    MARKET_MODEL: str = "z-ai/glm-5.3"
     CAPABILITY_MODEL: str = "deepseek/deepseek-v4.1-flash-1017"
     CAPABILITY_EFFORT: str = "medium"  # "low" made Sonnet skip its searches in the writer
     # Learning the company's voice from its proposals (agent/voice_profile.py) stays on Haiku.

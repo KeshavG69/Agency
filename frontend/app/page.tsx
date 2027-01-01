@@ -60,6 +60,7 @@ import {
 import ContactsGraph from "./ContactsGraph";
 import RequirementsTab from "./RequirementsTab";
 import CapabilityTab from "./CapabilityTab";
+import MarketTab from "./MarketTab";
 import SolutionTab from "./SolutionTab";
 import { SubcontractorsTab } from "./SubcontractorsTab";
 import { EmailsTab } from "./EmailsTab";
@@ -2095,6 +2096,8 @@ function Detail({
       label: "Overview",
       views: [
         { key: "info", label: "Summary" },
+        // Who we are up against, beside whether to bid.
+        { key: "market", label: "Market" },
         // What we offer and who with, beside the summary: decided before any document says it.
         { key: "solution", label: "Solution", count: pkg?.plan_status === "building" ? "building" : undefined },
         { key: "subcontractors", label: "Subcontractors" },
@@ -2389,6 +2392,7 @@ function Detail({
       {tab === "subcontractors" && <SubcontractorsTab opp={opp} />}
       {tab === "requirements" && <RequirementsTab opp={opp} />}
       {tab === "scorecard" && <ScorecardTab opp={opp} />}
+      {tab === "market" && <MarketTab opp={opp} />}
       {tab === "capability" && <CapabilityTab opp={opp} />}
       {tab === "contacts" && (
         <ContactsTab

@@ -24,6 +24,7 @@ import {
   fetchPostedDates,
   fetchBidAccess,
   fetchCapability,
+  fetchMarket,
   fetchBidPackage,
   fetchBidEmails,
   fetchSubcontractors,
@@ -71,6 +72,7 @@ export const queryKeys = {
   sharePointFiles: (id: string) => ["opportunity", id, "sharepoint-files"] as const,
   requirements: (id: string) => ["opportunity", id, "requirements"] as const,
   capability: (id: string) => ["opportunity", id, "capability"] as const,
+  market: (id: string) => ["opportunity", id, "market"] as const,
   bidPackage: (id: string) => ["opportunity", id, "package"] as const,
   bidEmails: (id: string) => ["opportunity", id, "emails"] as const,
   subcontractors: (id: string) => ["opportunity", id, "subcontractors"] as const,
@@ -331,6 +333,15 @@ export function subcontractorFilesQuery(id: string, subId: string) {
     queryKey: queryKeys.subcontractorFiles(id, subId),
     queryFn: () => fetchSubcontractorFiles(id, subId),
     staleTime: 30_000,
+  });
+}
+
+export function marketQuery(id: string) {
+  return queryOptions({
+    queryKey: queryKeys.market(id),
+    queryFn: () => fetchMarket(id),
+    staleTime: 30_000,
+    refetchInterval: (q) => (q.state.data?.status === "building" ? 5000 : false),
   });
 }
 

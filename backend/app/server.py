@@ -12,6 +12,7 @@ from routers import (
     auth,
     calls,
     capability,
+    market,
     composio,
     contacts,
     contracts,
@@ -162,6 +163,7 @@ app.include_router(sharepoint.router)
 app.include_router(library.router)
 app.include_router(requirements.router)
 app.include_router(capability.router)
+app.include_router(market.router)
 app.include_router(package.router)
 app.include_router(subcontractors.router)
 app.include_router(bid_mail.router)
