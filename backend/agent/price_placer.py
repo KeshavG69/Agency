@@ -44,7 +44,11 @@ HOW TO WORK
    - YES: fill THAT file and hand it back under the government's own name. An Excel or Word
      file: fill a copy with run_python and call hand_back_government_file. A PDF with fields:
      government_form_fields, then fill_government_form (that tool's note about leaving prices
-     out is for the other writers: here the price blocks are yours to fill).
+     out is for the other writers: here the price blocks are yours to fill). A PDF with NO
+     fields (a flat print, often a price schedule that is a page or two inside the solicitation
+     itself): government_pdf_words for those pages, then write_on_government_pdf, keeping only
+     those pages and naming the file for what they are. Write every price you have; never hand
+     back a blank schedule, and never hand back the whole solicitation.
    - NO: hand nothing back. Say so in your reply. PriceIQ's workbook is then the price file.
 4. Look at what you filled (view_file) before you finish, and fix what is wrong.
 
