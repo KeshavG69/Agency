@@ -153,6 +153,26 @@ def _layout(path: Path) -> dict:
         return {}
 
 
+def run_script(workdir: Path, code: str):
+    """Run one script in the working directory, behind the sandbox. None when it timed out."""
+    script = workdir / "build.py"
+    script.write_text(code)
+    runs = len(list(workdir.glob("build_*.py"))) + 1
+    (workdir / f"build_{runs}.py").write_text(code)   # every version kept, for debugging
+    # No secret in the environment, and the script runs behind sandbox_runner's guard:
+    # no network, no other programs, writes only in workdir, CPU/memory/file-size caps.
+    (workdir / "tmp").mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL")}
+    env.update({"HOME": str(workdir), "TMPDIR": str(workdir / "tmp"), "MPLBACKEND": "Agg",
+                "MPLCONFIGDIR": str(Path(tempfile.gettempdir()) / "collecct-mpl")})
+    try:
+        return subprocess.run([sys.executable, "-I", str(_SANDBOX), str(workdir), str(script)],
+                              cwd=workdir, capture_output=True, text=True,
+                              timeout=_RUN_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def document_tools(organization_id: str, employee_email: str | None, workdir: Path, on_call=None,
                    output: str = "output.docx", max_looks: int | None = None):
     """`max_looks` caps how many times the writer may look at its own pages. Looking, fixing and
@@ -286,21 +306,8 @@ def document_tools(organization_id: str, employee_email: str | None, workdir: Pa
         Returns the script's output or error, the built file's page (or slide) count, and for a
         Word file the physical page (1 = first sheet, cover included) each heading lands on. Run
         the WHOLE build script each time (nothing is kept between runs except files on disk)."""
-        script = workdir / "build.py"
-        script.write_text(code)
-        runs = len(list(workdir.glob("build_*.py"))) + 1
-        (workdir / f"build_{runs}.py").write_text(code)   # every version kept, for debugging
-        # No secret in the environment, and the script runs behind sandbox_runner's guard:
-        # no network, no other programs, writes only in workdir, CPU/memory/file-size caps.
-        (workdir / "tmp").mkdir(exist_ok=True)
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL")}
-        env.update({"HOME": str(workdir), "TMPDIR": str(workdir / "tmp"), "MPLBACKEND": "Agg",
-                    "MPLCONFIGDIR": str(Path(tempfile.gettempdir()) / "collecct-mpl")})
-        try:
-            p = subprocess.run([sys.executable, "-I", str(_SANDBOX), str(workdir), str(script)],
-                               cwd=workdir, capture_output=True, text=True,
-                               timeout=_RUN_TIMEOUT, env=env)
-        except subprocess.TimeoutExpired:
+        p = run_script(workdir, code)
+        if p is None:
             return f"Timed out after {_RUN_TIMEOUT}s."
         out = workdir / output
         result = {"returncode": p.returncode, "stdout": p.stdout[-2000:], "stderr": p.stderr[-4000:],
@@ -515,7 +522,39 @@ def bid_tools(opp: dict, workdir: Path, on_call=None, forms: dict[str, bytes] | 
             said.append("No such field, nothing written: " + ", ".join(report["unknown"]) + ".")
         return " ".join(said)
 
-    return [list_bid_files, open_bid_file, government_form_fields, fill_government_form]
+    def hand_back_government_file(name: str, filled: str) -> str:
+        """Hand back a file the government supplied to be FILLED IN (an Excel price sheet or
+        schedule, a Word template or questionnaire) as your document, under the government's own
+        file name. Use this whenever the solicitation gives you the file the answer goes in.
+
+        First open_bid_file(name): it saves the file under bid/. Then, with run_python, open that
+        copy (openpyxl for .xlsx, python-docx for .docx), write the company's answers where the
+        government left room for them, and save it under filled/ with the SAME file name. Then
+        call this tool.
+
+        name: the government's file, exactly as list_bid_files names it.
+        filled: the path of your filled copy in the working directory, e.g. "filled/Requirements.xlsx".
+
+        Keep the file the government's: its sheets, rows, wording, formulas and look stay as
+        they came. With openpyxl, load the workbook normally (never data_only=True, which throws
+        the formulas away on save) and change only the cells that are yours to fill. An old .xls
+        or .doc cannot be opened this way: say so in your reply instead. One call per file."""
+        f = next((x for x in _files() if x["name"] == name), None) or \
+            next((x for x in _files() if name.lower() in x["name"].lower()), None)
+        if not f:
+            return "No such file. Use list_bid_files for the exact names."
+        path = (workdir / filled).resolve()
+        if workdir.resolve() not in path.parents or not path.is_file():
+            return f"There is no file at {filled} in your working directory. Save the filled copy first."
+        if on_call:
+            on_call("bid", f"fill form {f['name']}", None)
+        own_name = Path(f.get("save_as") or f["name"]).name
+        forms[own_name] = path.read_bytes()
+        return (f'Kept "{own_name}": the government\'s own file with your answers in it, as its own file. '
+                f"{len(forms)} file(s) are now your document.")
+
+    return [list_bid_files, open_bid_file, government_form_fields, fill_government_form,
+            hand_back_government_file]
 
 
 # ---- one cache for all the writers of a bid -------------------------------------------------
@@ -637,13 +676,15 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
            if item.get("needs_restricted") else "")
         + f"TODAY: {__import__('datetime').date.today():%B %-d, %Y}\n"
         + (f"\nWHAT THE PERSON REVIEWING THIS TOLD YOU (treat as true, follow it):\n{notes}\n" if notes else "")
-        + f"\nWrite the document and save {output} with run_python. "
-        + ("If the government supplies THIS form as a PDF among the solicitation's files, do not rebuild it: "
-           "call government_form_fields, then fill_government_form once for each form file. Each is handed "
-           "back as its own file under the government's own name; never merge or rename them. "
-           "That is what \"reproduce the form faithfully\" means when the form itself is supplied, and it "
-           "comes before any other instruction about how to lay this document out. "
-           if item.get("output") == "form" else "")
+        + "\nWrite the document with run_python. "
+        + "DECIDE FIRST WHICH FILE THIS GOES IN. If the government supplies, among the solicitation's files, "
+          "the very file THIS document is to be submitted in (a form, a template, a sheet to fill in), do not "
+          "rebuild it: fill theirs and hand it back under the government's own name, one file each, never "
+          "merged or renamed. A PDF: government_form_fields, then fill_government_form. A Word or Excel "
+          "file: open_bid_file, fill a copy with run_python, then hand_back_government_file. That is what "
+          "\"reproduce the form faithfully\" means when the file itself is supplied, and it comes before any "
+          "other instruction about how to lay this document out. If the government supplies no such file "
+          f"for this document, write your own and save {output}. "
         + "Then reply with the JSON summary."
     )
     forms: dict[str, bytes] = {}  # government PDF forms handed back, by their own file names
@@ -686,9 +727,9 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
     text = str(result.content or "")
     summary = _summary_of(result)
     out = workdir / output
-    if forms:
-        # The government's own PDF forms are the document, one file each: whatever else the
-        # writer built beside them (a Word copy, a merged PDF) is not.
+    if forms and (item.get("output") == "form" or not out.exists()):
+        # The government's own files are the document, one file each: whatever else the writer
+        # built beside a form (a Word copy, a merged PDF) is not.
         return {"docx": next(iter(forms.values())), "forms": list(forms.items()), "summary": _summary_of(result),
                 "workdir": str(workdir), "output": "output.pdf"}
     if not out.exists():  # the only trace of WHY: a refusal, a question back, or a turn that just ended
@@ -701,5 +742,7 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
             getattr(last, "stop_reason", None) or (getattr(last, "provider_data", None) or {}),
             getattr(used, "output_tokens", None), getattr(used, "reasoning_tokens", None),
             len(getattr(last, "tool_calls", None) or []) if last else None)
+    # A written document that also filled a file the government supplied (a résumé template beside
+    # a volume): both are kept. The written file is the document; the government's files go with it.
     return {"docx": out.read_bytes() if out.exists() else None, "summary": summary, "workdir": str(workdir),
-            "output": output}
+            "output": output, "also": list(forms.items())}

@@ -486,10 +486,24 @@ def _write_skill(organization_id: str, opportunity_id: str, item_id: str, employ
     if limit and pages > limit:
         gaps.append(f"About {pages} pages against a {limit}-page limit — needs trimming.")
     say("step", f"Saved “{name}” to the bid's folder")
+    # Files the government supplied that the writer filled beside its own document, each under
+    # its own name. They follow the written file, which stays the line's first (previewed) one.
+    beside = []
+    was = {f.get("title"): f for f in files if f.get("generated")}
+    for own_name, data in res.get("also") or []:
+        their = free_name(row, item_id, own_name)
+        if their == name:
+            continue
+        theirs = clean_file(their, data)
+        put = bid_files.save(organization_id, opportunity_id, their, theirs, bid_files.subfolder_for(item.get("title")))
+        beside.append({"id": bid_files.record(opportunity_id, "proposal_writer", "proposal", their, put,
+                                              (was.get(their) or {}).get("id")),
+                       "title": their, "size": len(theirs), "generated": True, "edit_url": put["edit_url"]})
+        say("step", f"Saved the government's file “{their}” to the bid's folder")
     say("ai", _summary(name, pages, limit, gaps, rewrite))
     store.edit_item(organization_id, opportunity_id, item_id, {
         "files": [*kept, {"id": doc_id, "title": name, "size": len(content), "generated": True,
-                          "edit_url": saved["edit_url"]}],
+                          "edit_url": saved["edit_url"]}, *beside],
         "gen_status": WRITTEN, "gen_error": None, "gaps": gaps, "pages": pages,
     })
     logger.info("Proposal (skill writer): wrote %s (%d gap(s))", name, len(gaps))
@@ -519,7 +533,7 @@ def _save_forms(organization_id: str, opportunity_id: str, item_id: str, row: di
                                   (before.get(name) or {}).get("id"))
         made.append({"id": doc_id, "title": name, "size": len(content), "generated": True,
                      "edit_url": saved["edit_url"]})
-        pages += pdf_forms.page_count(content)
+        pages += pdf_forms.page_count(content) if name.lower().endswith(".pdf") else 0
         say("step", f"Saved the government's form “{name}” to the bid's folder")
     # Collecct never deletes from the bid's folder, so an earlier copy of this line stays there.
     left = [t for t in before if t not in {m["title"] for m in made}]

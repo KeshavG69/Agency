@@ -89,7 +89,7 @@ def test_each_form_is_kept_as_its_own_file_under_the_governments_name(tmp_path, 
                                                        {"name": "Amendment 0002 SF 30.pdf", "data": _form(pages=5)},
                                                        {"name": "Resume Template.docx", "data": b"docx"}])
     steps, forms = [], {}
-    _, _, list_fields, fill_form = dw.bid_tools({"id": "x"}, tmp_path, lambda *a: steps.append(a[1]), forms=forms)
+    _, _, list_fields, fill_form, _ = dw.bid_tools({"id": "x"}, tmp_path, lambda *a: steps.append(a[1]), forms=forms)
     listing = list_fields("0001 SF 30")
     assert "ContractorNameAdd" in listing and "signature" in listing and "N0017327R0002" in listing
     said = fill_form("Amendment 0001 SF 30.pdf", {"ContractorNameAdd": "Nexagen Networks, Inc.", "ContSignature": "me"})

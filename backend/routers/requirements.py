@@ -412,6 +412,12 @@ def preview(opportunity_id: str, item_id: str, current_user: dict = Depends(get_
                          "This is the government's own form, kept exactly as it was posted with your company's "
                          "blocks filled in. Open it in the folder to complete and sign it. ")
                         + "It can't be edited here."}
+    if not (record.get("title") or "").lower().endswith(".docx") and content[:2] == b"PK":
+        # The government's own sheet or deck, filled in: a spreadsheet has no paragraphs to show.
+        f = next((x for x in item.get("files") or [] if x.get("generated")), {})
+        return {"blocks": [], "title": record.get("title"), "edit_url": f.get("edit_url"),
+                "note": "This is the government's own file with your company's answers in it. Open it in the "
+                        "folder to check and complete it. It can't be edited here."}
     try:
         out = blocks(content)
     except Exception:  # noqa: BLE001
@@ -445,6 +451,8 @@ def _package_files(org: str, opportunity_id: str, row: dict, *, due_only: bool =
             tag = "Submit now" if item.get("due_now", True) else "Prepared for later"
             prefix = f"Phase {item.get('phase_order') or ''} - {tag}/".replace("  ", " ")
         for f in item.get("files") or []:
+            if due_only and f.get("working"):
+                continue  # our working file behind the government's own (PriceIQ's workbook): not sent
             doc = docs.get(str(f["id"]))
             if not doc or not doc.get("sharepoint_item_id"):
                 continue
@@ -502,6 +510,9 @@ def _outstanding(row: dict) -> list[str]:
             out.append(f"Not written yet: {title}")
         elif i.get("gaps"):
             out.append(f"{len(i['gaps'])} thing(s) to fix in: {title}")
+        told = ((i.get("pricing") or {}).get("placed") or {}).get("gaps") or []
+        if kind == "price" and told:  # what the price agent said a person must still do to the price file
+            out.append(f"{len(told)} thing(s) to check in the price: {title}")
     return out
 
 
@@ -527,7 +538,7 @@ def build_email(opportunity_id: str, current_user: dict = Depends(get_current_us
     from utils.organizations import user_display_name
 
     opp = get_crm_store().get_opportunity(opportunity_id, org)
-    names = [f["title"] for i in row.get("items") or [] for f in i.get("files") or []]
+    names = [f["title"] for i in row.get("items") or [] for f in i.get("files") or [] if not f.get("working")]
     try:
         email = draft_email(org, opp, row, names, user_display_name(current_user.get("email") or ""))
     except Exception as exc:  # noqa: BLE001

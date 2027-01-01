@@ -36,6 +36,7 @@ import {
   type OpportunityPage,
   type PipelineParams,
   type TodayPlan,
+  isPlacing,
 } from "@/lib/data";
 import { invitationsApi } from "@/lib/api/invitations";
 import { organizationsApi } from "@/lib/api/organizations";
@@ -351,7 +352,7 @@ export function requirementsQuery(id: string) {
       const d = q.state.data;
       const busy = d?.status === "reading" ||
         d?.items?.some((i) => i.gen_status === "queued" || i.gen_status === "writing" ||
-          i.pricing?.status === "queued" || i.pricing?.status === "pricing");
+          i.pricing?.status === "queued" || i.pricing?.status === "pricing" || isPlacing(i.pricing));
       return busy ? 4000 : false;
     },
   });

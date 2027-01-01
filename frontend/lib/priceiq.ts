@@ -37,3 +37,7 @@ export const fetchPriceQuote = async (oppId: string): Promise<PriceIQQuote> =>
 
 export const priceWithPriceIQ = async (oppId: string, itemId: string): Promise<ProposalRequirements> =>
   (await apiClient.post(`/api/opportunities/${oppId}/requirements/items/${itemId}/price`)).data;
+
+/** Put the price the line already has into the government's own file. No PriceIQ call, no charge. */
+export const placePrice = async (oppId: string, itemId: string): Promise<ProposalRequirements> =>
+  (await apiClient.post(`/api/opportunities/${oppId}/requirements/items/${itemId}/place-price`)).data;

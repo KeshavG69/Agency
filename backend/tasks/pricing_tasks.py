@@ -150,6 +150,104 @@ def result_fields(summary: dict, proposal_id: str) -> dict:
     }
 
 
+PLACING = timedelta(minutes=20)  # a placing older than this died with its worker
+
+
+def forget_placed(organization_id: str, opportunity_id: str, item_id: str) -> None:
+    """Take the government's file filled from an earlier price off the line (it stays in the
+    folder), and make PriceIQ's workbook the line's price file again."""
+    store = get_requirements_store()
+    row = store.get(organization_id, opportunity_id) or {}
+    item = next((i for i in row.get("items") or [] if i.get("id") == item_id), None)
+    if item is None:
+        return
+    files = item.get("files") or []
+    if any(f.get("placed") or f.get("working") for f in files) or (item.get("pricing") or {}).get("placed"):
+        store.edit_item(organization_id, opportunity_id, item_id, {
+            "files": [{k: v for k, v in f.items() if k != "working"} for f in files if not f.get("placed")],
+            "pricing.placed": None, "pricing.placing_at": None})
+
+
+def place(organization_id: str, opportunity_id: str, item_id: str) -> dict:
+    """Have the price agent (agent/price_placer.py) put the PriceIQ price in the file the
+    government wants it in, and keep that file on the price line. The agent decides whether the
+    government supplied such a file. Never raises and never changes the price or its status: a
+    problem here is a note on the line, and PriceIQ's workbook is still there.
+
+    Nothing here talks to PriceIQ: it reads the workbook already saved in the bid's folder."""
+    from agent.price_placer import place_price
+    from tasks.proposal_tasks import free_name
+    from utils import bid_files
+    from utils.scrub import clean_file
+
+    store, crm = get_requirements_store(), get_crm_store()
+
+    def keep(**fields) -> None:
+        store.edit_item(organization_id, opportunity_id, item_id, {f"pricing.{k}": v for k, v in fields.items()})
+
+    try:
+        row = store.get(organization_id, opportunity_id) or {}
+        item = next((i for i in row.get("items") or [] if i.get("id") == item_id), None)
+        pricing = (item or {}).get("pricing") or {}
+        if item is None or pricing.get("status") != PRICED:
+            return {"item_id": item_id, "skipped": "not priced"}
+        keep(placing_at=_now())
+        files = item.get("files") or []
+        docs = crm.documents_by_id([f["id"] for f in files])
+        book = None
+        ours = next((f for f in files if (docs.get(str(f["id"])) or {}).get("agent_id") == "priceiq"
+                     and not f.get("placed")), None)
+        if ours:
+            try:
+                book = bid_files.read(organization_id, docs[str(ours["id"])])
+            except Exception:  # noqa: BLE001 — the agent then works from the totals alone
+                logger.warning("Pricing: couldn't read the PriceIQ workbook back for %s", opportunity_id)
+        opp = crm.get_opportunity(opportunity_id, organization_id) or {}
+        price = {k: pricing.get(k) for k in ("total", "periods", "positions", "estimated_staffing")}
+        got = place_price(organization_id, {**opp, "id": opportunity_id}, item,
+                          store.source_text(organization_id, opportunity_id), price, book)
+        summary = got.get("summary") or {}
+        made = []
+        before = {f["title"]: f for f in files if f.get("placed")}
+        for own_name, data in got["files"]:
+            name = free_name(row, item_id, own_name)
+            content = clean_file(name, data)
+            saved = bid_files.save(organization_id, opportunity_id, name, content, bid_files.RESPONSE)
+            # Recorded as a price file, like the workbook, so people without pricing access never see it.
+            doc_id = bid_files.record(opportunity_id, "priceiq", "pricing", name, saved, (before.get(name) or {}).get("id"))
+            made.append({"id": doc_id, "title": name, "size": len(content), "placed": True,
+                         "edit_url": saved["edit_url"]})
+        if made:
+            # The government's own file is what gets sent. PriceIQ's workbook stays in the folder
+            # and on the line as the working file behind it.
+            rest = [{**f, "working": True} if ours and f is ours else f
+                    for f in files if not f.get("placed")]
+            store.edit_item(organization_id, opportunity_id, item_id, {"files": [*rest, *made]})
+        keep(placed={"files": [m["title"] for m in made], "how": str(summary.get("how") or "")[:1200],
+                     "total": summary.get("total"), "lines": (summary.get("lines") or [])[:60],
+                     "gaps": [str(g)[:400] for g in (summary.get("gaps") or [])][:30], "error": None,
+                     "at": _now()}, placing_at=None)
+        logger.info("Pricing: price placed for %s in %d government file(s)", opportunity_id, len(made))
+        return {"item_id": item_id, "files": len(made)}
+    except bid_files.NoSharePoint as exc:
+        keep(placed={"files": [], "error": str(exc), "at": _now()}, placing_at=None)
+    except Exception:  # noqa: BLE001 — never a raw error on the screen
+        logger.exception("Pricing: couldn't place the price for %s", opportunity_id)
+        try:
+            keep(placed={"files": [], "at": _now(),
+                         "error": "Couldn't put the price into the government's own file. PriceIQ's workbook has it."},
+                 placing_at=None)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"item_id": item_id, "files": 0}
+
+
+@celery_app.task(name="pricing.place_price", max_retries=0)
+def place_price_task(opportunity_id: str, organization_id: str, item_id: str) -> dict:
+    """Place the price again without pricing again (no PriceIQ call, no charge)."""
+    return place(organization_id, opportunity_id, item_id)
+
+
 @celery_app.task(name="pricing.price_item", max_retries=0)
 def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> dict:
     from tasks.proposal_tasks import free_name
@@ -176,6 +274,9 @@ def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> 
     if item is None:
         return {"item_id": item_id, "skipped": "not found"}
     try:
+        # A new price is coming: the government's sheet filled from the LAST price must not be
+        # what gets sent meanwhile, or if the filling fails this time. It stays in the folder.
+        forget_placed(organization_id, opportunity_id, item_id)
         proposal_id = (item.get("pricing") or {}).get("proposal_id")
         if not proposal_id:
             opp = crm.get_opportunity(opportunity_id, organization_id) or {}
@@ -269,6 +370,9 @@ def price_item_task(opportunity_id: str, organization_id: str, item_id: str) -> 
         store.edit_item(organization_id, opportunity_id, item_id,
                         {f"pricing.{k}": v for k, v in {**fields, "stage": None}.items()})
         logger.info("Pricing: %s priced by PriceIQ (%s positions)", opportunity_id, fields.get("positions"))
+        # The price is in. Now it goes where the government asked for it (its own sheet or form,
+        # when it supplies one). This costs nothing at PriceIQ and never touches the proposal.
+        place(organization_id, opportunity_id, item_id)
         return {"item_id": item_id, "status": PRICED}
     except priceiq.PriceIQError as exc:  # its text is already a sentence for the person
         keep(status=FAILED, error=str(exc), stage=None)
