@@ -237,9 +237,19 @@ function Item({
         {!editing && (owner || production === "write") && (
           <div className="req-row-actions">
             {owner ? (
-              <button className="mini-btn" disabled={attach.isPending} onClick={() => fileRef.current?.click()}>
-                {attach.isPending ? "Uploading…" : owner.upload}
-              </button>
+              <>
+                <button className="mini-btn" disabled={attach.isPending} onClick={() => fileRef.current?.click()}>
+                  {attach.isPending ? "Uploading…" : owner.upload}
+                </button>
+                {/* A form Collecct drafted (or kept as the government's own file) can be talked
+                    about and written again like any other document; before, the only way to redo
+                    one form was to rebuild the whole bid. */}
+                {(drafted || busy) && (
+                  <button className="mini-btn" onClick={() => setChatOpen(true)}>
+                    {busy ? "Watch it write" : "Chat & rewrite"}
+                  </button>
+                )}
+              </>
             ) : drafted || busy ? (
               <button className="mini-btn" onClick={() => setChatOpen(true)}>
                 {busy ? "Watch it write" : "Chat & rewrite"}

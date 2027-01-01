@@ -255,6 +255,7 @@ def build_master_plan(organization_id: str, opp: dict, bid: dict, source_text: s
     """Research the library and settle the plan. Returns (plan, {"dropped": [...]})."""
     from agent.document_writer import document_tools
     from utils.library_tools import library_tools
+    from utils.team import subcontractor_tools
 
     company, profile = company_context(organization_id)
     workdir = Path(tempfile.mkdtemp(prefix="masterplan_"))
@@ -265,7 +266,8 @@ def build_master_plan(organization_id: str, opp: dict, bid: dict, source_text: s
             name="MasterPlan",
             model=get_chat_llm_agno(model=settings.WRITER_MODEL, max_tokens=60000,
                                     reasoning_effort=settings.WRITER_EFFORT, timeout=900),
-            tools=[*library_tools(organization_id, employee_email, on_call=on_search), lister, reader],
+            tools=[*library_tools(organization_id, employee_email, on_call=on_search), lister, reader,
+                   *(subcontractor_tools(organization_id, str(opp.get("id") or ""), on_search) if team else [])],
             instructions=_instructions(company, profile),
             additional_context=f"SOLICITATION FILES:\n{source_text}",
             tool_call_limit=60,

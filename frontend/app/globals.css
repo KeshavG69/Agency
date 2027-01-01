@@ -1847,3 +1847,113 @@ a.rdocs-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px
 .subc-up-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The priority as a word: smaller than the old two-digit figure, same weight. */
 .verdict-card .vp.word { font-family: inherit; font-size: 20px; letter-spacing: -0.01em; line-height: 1.2; white-space: nowrap; }
+
+/* ============ Review: one finding, one card, at reading size ============
+   The old scorecard put the words a person has to judge at 11.5px italic grey under three score
+   tiles. Here the findings ARE the page: a plain label, the document, the quoted words in body
+   text, the reason, and one button that opens the document at that paragraph. */
+.rv { display: flex; flex-direction: column; }
+.rv > *:not(.wc-scrim) { max-width: 760px; }
+.rv-lead { margin: 6px 0 4px; scroll-margin-top: 84px; }
+.rv-headline { margin: 0; font-size: 21px; line-height: 1.25; font-weight: 650; letter-spacing: -0.015em; color: var(--foreground); text-wrap: balance; }
+.rv-headline.bad { color: var(--danger); }
+.rv-sub { margin: 8px 0 0; font-size: 14.5px; line-height: 1.6; color: var(--muted-foreground); max-width: 64ch; }
+.rv-jump { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.rv-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 12px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; color: var(--foreground); background: var(--muted-surface); text-decoration: none;
+  transition: background-color 140ms ease-out, transform 100ms ease-out;
+}
+.rv-chip:hover { background: color-mix(in srgb, var(--foreground) 10%, var(--muted-surface)); }
+.rv-chip:active { transform: scale(0.97); }
+.rv-chip b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.rv-chip.block b { color: var(--danger); }
+.rv-chip.clash b, .rv-chip.confirm b, .rv-chip.thin b { color: var(--watch); }
+
+.rv-group { margin-top: 32px; scroll-margin-top: 64px; }
+.rv-group-title { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--foreground); }
+.rv-count { font-size: 13px; font-weight: 500; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.rv-group-help { margin: 4px 0 0; font-size: 14px; line-height: 1.55; color: var(--muted-foreground); }
+.rv-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+
+.rv-card {
+  display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 18px;
+  border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--card);
+}
+.rv-card-head { display: flex; align-items: flex-start; gap: 12px; }
+.rv-n {
+  flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px;
+  font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--watch); background: var(--watch-soft);
+}
+.rv-card.block .rv-n { color: var(--danger); background: color-mix(in oklab, var(--danger) 10%, var(--background)); }
+.rv-label { font-size: 16px; line-height: 1.35; font-weight: 600; color: var(--foreground); padding-top: 2px; text-wrap: pretty; }
+.rv-where { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.rv-where + .rv-where { padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.rv-doc { font-size: 13.5px; font-weight: 600; color: var(--foreground); }
+.rv-doc-in { font-weight: 400; color: var(--muted-foreground); }
+.rv-quote {
+  margin: 0; align-self: stretch; padding: 12px 14px; border-radius: 8px; background: var(--muted-surface);
+  font-size: 15px; line-height: 1.6; font-style: normal; color: var(--foreground); overflow-wrap: anywhere;
+}
+.rv-quote::before { content: "“"; }
+.rv-quote::after { content: "”"; }
+.rv-why { margin: 0; font-size: 14.5px; line-height: 1.6; color: var(--foreground); max-width: 64ch; }
+.rv-open { min-height: 34px; padding: 7px 14px; font-size: 13.5px; font-weight: 600; color: var(--foreground); }
+
+.rv-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  margin-top: 28px; padding: 16px 18px; border-radius: var(--radius-card); background: var(--muted-surface);
+}
+.rv-note div { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.rv-note b { font-size: 14.5px; font-weight: 600; color: var(--foreground); }
+.rv-note span { font-size: 14px; line-height: 1.55; color: var(--muted-foreground); }
+
+.rv-advice { margin: 12px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; font-size: 14.5px; line-height: 1.6; color: var(--foreground); max-width: 68ch; }
+.rv-advice li::marker { font-weight: 600; color: var(--muted-foreground); }
+.rv-supply { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.6; color: var(--foreground); max-width: 68ch; }
+
+.rv-round { margin-top: 12px; }
+.rv-round-name { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--foreground); }
+.rv .sc-tiles { gap: 10px; margin: 10px 0 6px; }
+.rv .sc-tile { padding: 14px 16px; border-radius: var(--radius-card); gap: 4px; }
+.rv .sc-tile-label { font-size: 13px; font-weight: 500; }
+.rv .sc-tile-value { font-size: 26px; }
+.rv .sc-tile-sub { font-size: 13px; }
+.rv-more { margin-top: 8px; font-size: 13.5px; }
+.rv-detail h4 { margin: 24px 0 10px; font-size: 14.5px; font-weight: 600; color: var(--foreground); }
+.rv-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rv-rows li { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); font-size: 14.5px; line-height: 1.55; color: var(--foreground); }
+.rv-rows li:first-child { border-top: 0; padding-top: 0; }
+.rv-rows li > div { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rv-rows b { font-weight: 600; }
+.rv-rows p { margin: 0; color: var(--muted-foreground); max-width: 68ch; }
+.rv-rows .rv-quote { font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .rv-chip { transition: none; } .rv-chip:active { transform: none; } }
+
+/* The document beside the writer, opened from a finding: the flagged place stands out. */
+.wc-spot {
+  position: sticky; top: 0; z-index: 1; margin: -4px auto 14px; max-width: 720px; padding: 10px 14px; border-radius: 8px;
+  font-size: 13.5px; line-height: 1.5; color: #14171a; background: #fff4d6; border: 1px solid #e6c766;
+}
+.wc-spot.lost { background: #fdecea; border-color: #e8a9a2; }
+.wc-p.found, .wc-p.found:hover, .wc-h.found { background: #fff1c2; box-shadow: inset 3px 0 0 #c98a00; }
+.wc-p.found.picked, .wc-p.found.picked:hover { background: #ffe9a8; box-shadow: inset 3px 0 0 #8a5d00; }
+.wc-table.found { outline: 3px solid #e0a800; outline-offset: 3px; }
+
+/* ============ A bid on a narrow window: the whole page scrolls ============
+   Folded to one column, only the strip under the title, the steps, the warning and the tabs used
+   to scroll: about 250px of an 820px window. Now the header scrolls away with the content, the
+   tabs stay pinned at the top, and the action bar stays at the bottom. */
+.record-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+@container record (max-width: 880px) {
+  .record-body { overflow-y: auto; overscroll-behavior: contain; }
+  .record-body > .record-head { flex-shrink: 0; }
+  .record-grid, .record-grid.no-rail { flex: 0 0 auto; min-height: auto; overflow: visible; }
+  .record-nav { top: 0; }
+}
+
+/* An empty folder in the bid's documents column: present, with nothing in it yet. */
+.rdocs-empty { color: var(--muted); font-style: normal; cursor: default; opacity: 0.8; }
+
+/* A gap on the capability matrix that a subcontractor on the bid covers. */
+.cap-partner { font-size: 12.5px; line-height: 1.45; color: var(--bid, var(--ink)); margin: 0; }

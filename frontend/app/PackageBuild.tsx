@@ -78,9 +78,11 @@ export default function PackageBuild({ opp }: { opp: Opportunity }) {
           : failed && p.error
             ? p.error
             : built && missing.length
-              ? `The documents are written, except ${missing.length} $that could not be: ${missing.join(", ")}.`
+              ? `The documents are written, except ${missing.length} that could not be: ${missing.join(", ")}.`
             : built
-              ? `Every document written${mins ? ` in ${mins} minutes` : ""}. What still needs fixing is under Review.`
+              ? p.rewritten === 0
+                ? `Every document was already written, so nothing was rewritten. They were checked again${mins ? ` in ${mins} minutes` : ""}. What still needs fixing is under Review.`
+                : `Every document written${mins ? ` in ${mins} minutes` : ""}. What still needs fixing is under Review.`
               : `Write every document this bid needs from one plan, so each tells the same story, then check the drafts.`}
         {!building && !noStorage && alsoPrices}
       </span>

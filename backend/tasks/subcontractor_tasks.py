@@ -127,4 +127,8 @@ def research_subcontractor_task(self, organization_id: str, opportunity_id: str,
         from routers.subcontractors import start_research
 
         start_research(organization_id, opportunity_id, sub_id)
+    if fields["research"] == "done":  # what is now known about them may close a gap on the matrix
+        from tasks.capability_tasks import mark_partners_task
+
+        mark_partners_task.delay(opportunity_id, organization_id)
     return {"sub_id": sub_id, "status": fields["research"]}

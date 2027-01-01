@@ -51,6 +51,7 @@ task_prerun.connect(worker_watchdog.task_started, weak=False)
 task_postrun.connect(worker_watchdog.task_finished, weak=False)
 worker_ready.connect(lambda **_: worker_watchdog.start(), weak=False)
 
+
 celery_app.conf.update(
     task_serializer="json",
     result_serializer="json",

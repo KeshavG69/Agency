@@ -37,6 +37,26 @@ UPLOAD = "upload"  # `source` of a document uploaded straight into Collecct
 # could cite one could launder its own invented figure into a "fact" for the next bid.
 OUTPUT = "output"
 
+# `shelf` of a file inside a bid's Subcontractors/<company> folder: another company's own papers and
+# our notes about it. Listed for people; kept out of everything the agents search as OUR proof, so
+# a subcontractor's contract can never be written up as the company's own past performance. The
+# writers reach these files only by asking about that subcontractor (utils/team.py).
+SUBCONTRACTOR = "subcontractor"
+KEPT_FROM_AGENTS = (OUTPUT, SUBCONTRACTOR)
+
+
+def shelf_of(path: str | None, bid_folders: set[str]) -> tuple[Optional[str], Optional[str]]:
+    """(shelf, subcontractor folder) for a file's path, from where it sits in a bid's folder."""
+    from utils.bid_files import SUBCONTRACTORS
+
+    parts = (path or "").split("/")
+    for i, part in enumerate(parts):
+        if part in bid_folders:
+            if len(parts) > i + 3 and parts[i + 1] == SUBCONTRACTORS:
+                return SUBCONTRACTOR, parts[i + 2]
+            return OUTPUT, None
+    return None, None
+
 PENDING, ANALYSING, DONE, REVIEW, FAILED, SKIPPED = (
     "pending", "analysing", "done", "needs_review", "failed", "skipped",
 )
@@ -92,8 +112,10 @@ class LibraryStore:
 
         Refreshes every file's name/path/link/ACL; marks new or content-changed files pending;
         marks unreadable ones skipped; deletes rows for files no longer in SharePoint.
-        `bid_folders` are the names of the bids' folders: what's inside them is the output shelf.
-        Returns {"to_analyse": [item_id...], "removed": [item_id...], "output": [item_id...]}.
+        `bid_folders` are the names of the bids' folders: what's inside them is the output shelf,
+        except a subcontractor's own folder, which is the subcontractor shelf.
+        Returns {"to_analyse": [item_id...], "removed": [item_id...], "output": [item_id...]},
+        where "output" is every file the agents must not search (both of those shelves).
         """
         org = organization_id
         bids = set(bid_folders)
@@ -115,6 +137,7 @@ class LibraryStore:
             if not iid:
                 continue
             seen.add(iid)
+            shelf, sub = shelf_of(n.get("path"), bids)
             meta = {
                 "drive_id": n.get("drive_id"), "site_id": n.get("site_id"),
                 "name": n.get("name"), "path": n.get("path"), "web_url": n.get("web_url"),
@@ -122,10 +145,10 @@ class LibraryStore:
                 "version": n.get("version"), "modified": n.get("modified"),
                 "permitted_emails": [e.lower() for e in (n.get("permitted_emails") or [])],
                 "org_wide": bool(n.get("org_wide")),
-                "shelf": OUTPUT if bids & set((n.get("path") or "").split("/")) else None,
+                "shelf": shelf, "subcontractor": sub,
                 "updated_at": now,
             }
-            if meta["shelf"] == OUTPUT:
+            if shelf in KEPT_FROM_AGENTS:
                 output.append(iid)
             row = existing.get(iid)
             reason = skip_reason(n)
@@ -193,10 +216,10 @@ class LibraryStore:
 
     def analysed(self, organization_id: str, email: Optional[str] = None,
                  categories: Iterable[str] | None = None, with_embedding: bool = False) -> list[dict]:
-        """Rows the agents may use: a usable analysis (done or needs_review), off the output
-        shelf, optionally by category."""
+        """Rows the agents may use: a usable analysis (done or needs_review), off the output and
+        subcontractor shelves, optionally by category."""
         q: dict = {"organization_id": organization_id, "status": {"$in": [DONE, REVIEW]},
-                   "shelf": {"$ne": OUTPUT}, **_acl(email)}
+                   "shelf": {"$nin": list(KEPT_FROM_AGENTS)}, **_acl(email)}
         if categories:
             q["category"] = {"$in": list(categories)}
         return list(self.docs.find(q, _WITH_VECTORS if with_embedding else _HIDDEN))
@@ -302,6 +325,24 @@ class LibraryStore:
             upsert=True,
         )
         return {**meta, "item_id": item["id"]}
+
+    def add_subcontractor_file(self, organization_id: str, item_id: str, drive_id: str | None, name: str,
+                               size: int, web_url: str | None, path: str, subcontractor: str,
+                               by_email: str | None) -> None:
+        """A file just saved into a subcontractor's folder from Collecct, listed in the Library at
+        once on the subcontractor shelf. The next crawl finds the same file at the same path and
+        keeps it there."""
+        now = _utc_now()
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else None
+        meta = {"drive_id": drive_id, "name": name, "path": path, "web_url": web_url, "ext": ext, "size": size,
+                "shelf": SUBCONTRACTOR, "subcontractor": subcontractor, "uploaded_by": by_email, "updated_at": now}
+        reason = skip_reason(meta)
+        meta.update(status=SKIPPED, skip_reason=reason) if reason else meta.update(status=PENDING, skip_reason=None, error=None)
+        self.docs.update_one(
+            {"organization_id": organization_id, "item_id": item_id},
+            {"$set": meta, "$setOnInsert": {"permitted_emails": [], "org_wide": True, "created_at": now}},
+            upsert=True,
+        )
 
     def remove_upload(self, organization_id: str, item_id: str) -> Optional[dict]:
         return self.docs.find_one_and_delete(

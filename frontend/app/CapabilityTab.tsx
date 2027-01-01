@@ -60,6 +60,7 @@ export default function CapabilityTab({ opp }: { opp: Opportunity }) {
           {s && (
             <span className="req-count">
               {s.requirements} requirements · {s.strong} strong · {s.gaps} gaps
+              {!!s.covered_by_partner && <> ({s.covered_by_partner} covered by a subcontractor)</>}
               {s.average != null && <> · average {s.average}/5</>}
             </span>
           )}
@@ -169,6 +170,12 @@ function Row({ r }: { r: CapRequirement }) {
           <p className="cap-gap">
             Gap: {r.gap}
             {r.action && <> — {r.action}</>}
+          </p>
+        )}
+        {r.partner && (
+          <p className="cap-partner">
+            {r.score <= 2 ? "Covered" : "Strengthened"} by your subcontractor {r.partner}
+            {r.partner_why && <>: {r.partner_why}</>} The score stays yours; this is their work, not your own proof.
           </p>
         )}
         {proof.length > 0 && !open && (

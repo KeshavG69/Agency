@@ -61,7 +61,10 @@ PARSEABLE_EXT = frozenset({
     ".htm", ".html",
 })
 
-MAX_FILES = 8                     # documents parsed per notice
+# Documents the Analyst's first read parses per notice. Was 8: on a bid with ten current files the
+# personnel qualifications and the labor mix were the two left out, and the verdict was reached
+# without them. The size caps below still bound a very large package.
+MAX_FILES = 16
 MAX_FILE_BYTES = 25 * 1024 ** 2   # one file larger than this is almost always a scanned binder
 MAX_TOTAL_BYTES = 60 * 1024 ** 2  # whole package
 MAX_CHARS_PER_FILE = 150_000      # one huge document must not crowd out the PWS in the digest

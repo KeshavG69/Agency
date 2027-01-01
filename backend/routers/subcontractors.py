@@ -115,6 +115,74 @@ def make_folder(organization_id: str, opportunity_id: str, sub_id: str) -> None:
         store.edit(organization_id, opportunity_id, sub_id, {"folder_note": _NO_FOLDER})
 
 
+NOTE_FILE = "Notes from our team.txt"
+
+
+def _to_library(organization_id: str, bid: dict, sub: dict, name: str, size: int, put: dict,
+                by_email: str | None) -> None:
+    """List a file just saved for a subcontractor in the Library, on the subcontractor shelf. The
+    Library is a second view of the file: failing here loses nothing."""
+    try:
+        from client.library_store import get_library_store
+        from utils.bid_files import SUBCONTRACTORS
+
+        folder = (sub.get("folder") or {}).get("name") or sub["name"]
+        get_library_store().add_subcontractor_file(
+            organization_id, put["sharepoint_item_id"], bid.get("drive_id"), name, size, put.get("sharepoint_url"),
+            f"{bid.get('name') or 'Bid'}/{SUBCONTRACTORS}/{folder}/{name}", folder, by_email)
+    except Exception:  # noqa: BLE001
+        logger.exception("Subcontractor %s: couldn't list %s in the library", sub.get("id"), name)
+
+
+def _read_for_library(organization_id: str) -> None:
+    """Queue the Library's reading of whatever was just listed. Once per request, not per file."""
+    try:
+        from tasks.library_tasks import analyse_library_task
+
+        analyse_library_task.delay(organization_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("Couldn't queue the library reading for org %s", organization_id)
+
+
+def save_note(organization_id: str, opportunity_id: str, sub_id: str, by_email: str | None = None) -> None:
+    """Keep what the team typed about a subcontractor as a text file in its folder, so it sits
+    with the company's other papers in storage and in the Library. Typed again, the same file
+    is replaced (storage keeps the old version). The writers read the note from the row, so a
+    company with no storage, or a save that failed, loses nothing."""
+    from client.crm_store import get_crm_store
+    from utils import file_store
+
+    store = get_subcontractor_store()
+    try:
+        sub = store.get(organization_id, opportunity_id, sub_id)
+        if not sub:
+            return
+        text = (sub.get("notes") or "").strip()
+        if not text and not sub.get("note_file"):
+            return  # never had a note: nothing to make
+        if not (sub.get("folder") or {}).get("id"):
+            make_folder(organization_id, opportunity_id, sub_id)
+            sub = store.get(organization_id, opportunity_id, sub_id) or {}
+        folder = sub.get("folder") or {}
+        if not folder.get("id"):
+            return
+        opp = get_crm_store().get_opportunity(opportunity_id, organization_id) or {}
+        bid = opp.get("sharepoint_folder") or {}
+        body = (f"Notes from our team about {sub['name']}, a subcontractor on the bid "
+                f"\"{opp.get('title') or 'this bid'}\".\n\n"
+                + (text or "There is no note at the moment.") + "\n").encode()
+        put = file_store.file_to_bid_subfolder(
+            organization_id, {"drive_id": bid.get("drive_id"), "subfolders": {"here": folder}}, "here", NOTE_FILE, body)
+        if not put or not put.get("sharepoint_item_id"):
+            return
+        store.edit(organization_id, opportunity_id, sub_id, {"note_file": {
+            "item_id": put["sharepoint_item_id"], "url": put.get("sharepoint_url"), "name": NOTE_FILE}})
+        _to_library(organization_id, bid, sub, NOTE_FILE, len(body), put, by_email)
+        _read_for_library(organization_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("Subcontractor %s: couldn't save its note as a file", sub_id)
+
+
 def _found(row: dict | None) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail="Subcontractor not found")
@@ -142,6 +210,8 @@ def add_subcontractor(opportunity_id: str, body: SubIn, background: BackgroundTa
 
     get_crm_store().set_team_solo(opportunity_id, org, False, by)  # an earlier "just us" no longer holds
     background.add_task(make_folder, org, opportunity_id, row["id"])
+    if fields.get("notes"):
+        background.add_task(save_note, org, opportunity_id, row["id"], by)
     start_research(org, opportunity_id, row["id"])  # who they are, from SAM.gov: free, and asked for by nobody
     return _found(store.get(org, opportunity_id, row["id"]))
 
@@ -162,7 +232,7 @@ def answer_team(opportunity_id: str, body: TeamAnswer, current_user: dict = Depe
 
 
 @router.patch("/{sub_id}")
-def edit_subcontractor(opportunity_id: str, sub_id: str, body: SubIn,
+def edit_subcontractor(opportunity_id: str, sub_id: str, body: SubIn, background: BackgroundTasks,
                        current_user: dict = Depends(get_current_user)) -> dict:
     org = _scope(opportunity_id, current_user)
     store = get_subcontractor_store()
@@ -170,6 +240,8 @@ def edit_subcontractor(opportunity_id: str, sub_id: str, body: SubIn,
     before = _found(store.get(org, opportunity_id, sub_id))
     fields = _clean(body, store.list(org, opportunity_id), sub_id)
     row = _found(store.edit(org, opportunity_id, sub_id, fields) if fields else before)
+    if "notes" in fields and fields["notes"] != (before.get("notes") or ""):
+        background.add_task(save_note, org, opportunity_id, sub_id, (current_user.get("email") or "").lower() or None)
     # A different company, or a different registration, is a different thing to look up.
     if any(k in fields and fields[k] != before.get(k) for k in ("name", "uei")):
         start_research(org, opportunity_id, sub_id)
@@ -185,6 +257,9 @@ def remove_subcontractor(opportunity_id: str, sub_id: str,
     if not get_subcontractor_store().remove(org, opportunity_id, sub_id):
         raise HTTPException(status_code=404, detail="Subcontractor not found")
     get_subcontractor_store().remove_docs(org, opportunity_id, sub_id)  # what was read; the files stay in storage
+    from tasks.capability_tasks import mark_partners_task
+
+    mark_partners_task.delay(opportunity_id, org)  # a gap they covered is open again
     return {"removed": True}
 
 
@@ -248,8 +323,10 @@ async def upload_documents(opportunity_id: str, sub_id: str, files: list[UploadF
         store.add_doc(org, opportunity_id, sub_id, {
             "item_id": put["sharepoint_item_id"], "drive_id": bid.get("drive_id"), "name": name,
             "size": len(data), "url": put.get("sharepoint_url"), "uploaded_by": by})
+        _to_library(org, bid, sub, name, len(data), put, by)
         saved.append(name)
     if saved:
+        _read_for_library(org)
         start_research(org, opportunity_id, sub_id)
     return {"saved": saved, "refused": refused, "subcontractor": store.get(org, opportunity_id, sub_id),
             "documents": store.list_docs(org, opportunity_id, sub_id)}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   buildSolution,
@@ -139,6 +139,13 @@ export default function SolutionTab({ opp }: { opp: Opportunity }) {
     },
     onError: fail("Couldn't save the changes — try again."),
   });
+
+  // Settling the plan also settles the list of documents, so read the checklist again when a
+  // new plan lands: its count must not wait for the build to change.
+  const builtAt = q.data?.plan_built_at;
+  useEffect(() => {
+    if (builtAt) qc.invalidateQueries({ queryKey: queryKeys.requirements(opp.id) });
+  }, [builtAt, opp.id, qc]);
 
   if (q.isLoading) return <p className="req-muted">Loading…</p>;
   const pkg = q.data;

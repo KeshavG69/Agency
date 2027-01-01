@@ -81,6 +81,10 @@ The COMPANY PROFILE is the only company background you may assert without a cita
 
 PRIORITY (0-100, rough bands): 80-100 strong fit + winnable + urgent/high value; 55-79 solid Bid
 with some confirmable gates; 35-54 Watch / uncertain; 0-34 No-Bid or poor fit.
+The decision and the score must AGREE: decide first, then score inside that decision's band. A
+Bid is never scored below 55, a Watch is 35-54, a No-Bid is 0-34. If you want to give a Bid a
+score under 55, you are really describing a Watch: the fit or the win is too uncertain to spend
+proposal effort on yet, so call it Watch and say what would make it a Bid.
 
 If the profile lists PRIORITY FOCUS AREAS, raise priority_score for work that lands in one
 (roughly +10-15 within its band) and name the area in the rationale. Judge this by MEANING,
@@ -193,6 +197,22 @@ def _vehicle_notes(opp: dict) -> list[str]:
     return out
 
 
+_BANDS = {"Bid": (55, 100), "Watch": (35, 54), "No-Bid": (0, 34)}
+
+
+def agree(verdict: AnalystVerdict) -> AnalystVerdict:
+    """Hold the score inside its decision's band. The decision is the judgement and the score only
+    ranks it, so the decision stands and the score moves: a "Bid" at 45 used to show on the
+    pipeline as a low-priority bid that the scale itself called a Watch (2027-01-01)."""
+    low, high = _BANDS.get(verdict.bid_decision, (0, 100))
+    score = max(low, min(high, verdict.priority_score))
+    if score != verdict.priority_score:
+        logger.info("Analyst: %s scored %d, moved to %d to match its band",
+                    verdict.bid_decision, verdict.priority_score, score)
+        verdict.priority_score = score
+    return verdict
+
+
 def analyze_opportunity(
     opp: dict, today: str | None = None, max_attempts: int = 3
 ) -> AnalystVerdict:
@@ -210,7 +230,7 @@ def analyze_opportunity(
     for attempt in range(1, max_attempts + 1):
         result = build_analyst_agent(organization_id).run(message)
         try:
-            return coerce_output(_checked(result), AnalystVerdict)
+            return agree(coerce_output(_checked(result), AnalystVerdict))
         except Exception as e:  # empty content / invalid JSON -> retry the run
             last_err = e
             from utils.ai_errors import out_of_credits

@@ -33,6 +33,10 @@ government reads.
       personnel document, "Résumé Template" for résumés), open it with `open_bid_file` and FILL
       IT IN: keep its tables, fields, order, headers and markings. Its layout wins over the
       company's. See `format.md` "Filling a government form".
+      When that form is a PDF (SF 30, SF 33, SF 1449, SF 18, a DD form), you hand back the PDF
+      itself: `government_form_fields` then `fill_government_form`, once per form file. Each
+      form stays its own file under the government's own name. Never retype a PDF form as a
+      Word table, and never merge two forms into one file.
    b. **A layout the solicitation prescribes** (required headings, order, font, page limit,
       volume naming) but no form: follow it, dressed in the company's look (c).
    c. **Otherwise the company's own format.** Follow `format.md`: view the cover and a few body

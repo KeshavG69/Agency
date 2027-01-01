@@ -41,6 +41,9 @@ class PhaseItem(BaseModel):
     page_limit: Optional[str] = Field(None, description="As stated, with what is excluded")
     format: Optional[str] = Field(None, description="Required file type, template or layout rule")
     file_name: Optional[str] = Field(None, description="The file-naming rule for this item, word for word, if one is stated")
+    part_of: Optional[str] = Field(None, description="When the solicitation puts this INSIDE another file (a tab or "
+                                   "section of a quote, volume or proposal), that file's item title, exactly. Null "
+                                   "when it is handed in as a file of its own")
     source_ref: Optional[str] = None
     needs_restricted: bool = Field(False, description="True if it cannot be completed without documents the "
                                    "notice withholds (CUI, bidders' library) or without work done WITH the government")
@@ -119,6 +122,21 @@ items - everything that round needs, each as its own item:
   contain listed in `detail` in the solicitation's order. When the solicitation names several
   documents in one sentence ("the PWS, Staffing Plan, Retention Plan, Management Plan and
   QASP"), each named document is its OWN item, never one combined "package" item;
+- AN ITEM IS A FILE THE GOVERNMENT RECEIVES, NOT A PART OF ONE. When the solicitation asks for
+  one file that holds several parts (a "Technical Quote" with tabs for the work plan, quality
+  assurance plan, schedule, supervisor, past performance, similar experience, resources and
+  licenses; a "Volume I" with its sections), and above all when one page limit covers the whole
+  file, that file is ONE item: list every part in its `detail`, in the solicitation's order, and
+  do NOT also list a part as an item. If you do list a part, set its `part_of` to the file's
+  title. A checklist the government fills in or uses to check the offer is a part of the file
+  that answers it, not a separate document, unless the solicitation says to submit it on its own;
+  This folds TABS AND SECTIONS into their file and nothing else. A proposal made of VOLUMES
+  ("Volume I - Technical and Management", "Volume II - Schedule", "Volume III - Price",
+  "Volume IV - Past Performance") is NOT one file: every volume is its own item under its own
+  name, never one "Full Proposal" item, and so is every attachment, template, plan or form the
+  solicitation names or numbers for separate completion (a compliance matrix attachment, a
+  résumé template, a questionnaire). When the files do not say a part sits inside another
+  file, it is its own item;
 - a presentation or pitch (output "slides"), with its time limit and required content;
 - forms and signed statements (production "sign", output "form");
 - prices and cost volumes (production "price");
@@ -162,6 +180,32 @@ def _prove(bid: BidPhases, source: str) -> int:
     return flagged
 
 
+def fold_parts(bid: BidPhases) -> int:
+    """Fold every item marked as a part of another file into that file, and return how many.
+
+    A quote of one 35-page file with eight tabs was once read as the file AND each tab: the
+    tabs were written twice, in different words, and the copies disagreed (2027-01-01). The
+    part's contents are kept, as a section the file must hold; only the second document goes.
+    A part whose file is not on the list stays as it is: better written twice than not at all."""
+    folded = 0
+    for phase in bid.phases:
+        files = {_norm(i.title): i for i in phase.items if not i.part_of}
+        keep = []
+        for item in phase.items:
+            home = files.get(_norm(item.part_of or "")) if item.part_of else None
+            # Prices stay apart (a price never goes inside a technical file), and so does what
+            # a person signs or the company attaches.
+            if home is None or home is item or item.production != "write" or item.output != "document":
+                keep.append(item)
+                continue
+            if _norm(item.title) not in _norm(home.detail):
+                home.detail = (home.detail.rstrip() + f"\n\nAlso inside this file: {item.title}"
+                               + (f" ({item.detail.strip()})" if item.detail.strip() else "")).strip()
+            folded += 1
+        phase.items = keep
+    return folded
+
+
 def _agent() -> Agent:
     return Agent(
         name="PhasePlan",
@@ -179,6 +223,9 @@ def read_phases(title: str, files_text: str) -> BidPhases:
     bid = run_structured(_agent, message, BidPhases, label=f"Phases {title[:50]}", max_attempts=2)
     bid.phases.sort(key=lambda p: p.order)
     flagged = _prove(bid, files_text)
+    folded = fold_parts(bid)
+    if folded:
+        logger.info("Phases %s: %d part(s) folded into the file that holds them", title[:50], folded)
     if flagged:
         logger.info("Phases %s: %d quote(s) not found in the files", title[:50], flagged)
     return bid

@@ -401,6 +401,17 @@ def preview(opportunity_id: str, item_id: str, current_user: dict = Depends(get_
     if not got:
         return {"blocks": [], "title": None, "edit_url": None}
     record, content = got
+    if content[:5] == b"%PDF-":
+        # The government's own form, kept as it came. An answer, not an error: as an error the
+        # screen kept asking again and sat on "Opening the file…".
+        forms = [x for x in item.get("files") or [] if x.get("generated")]
+        return {"blocks": [], "title": record.get("title"), "edit_url": (forms[0] if forms else {}).get("edit_url"),
+                "note": ("These are the government's own forms, kept exactly as they were posted with your company's "
+                         "blocks filled in. Open each file in the folder to complete and sign it. "
+                         if len(forms) > 1 else
+                         "This is the government's own form, kept exactly as it was posted with your company's "
+                         "blocks filled in. Open it in the folder to complete and sign it. ")
+                        + "It can't be edited here."}
     try:
         out = blocks(content)
     except Exception:  # noqa: BLE001

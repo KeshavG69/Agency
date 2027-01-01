@@ -89,6 +89,27 @@ def _claude(model: str, max_tokens: int, effort: Optional[str], timeout: Optiona
                         {"type": "text", "text": rest.replace(CACHE_BREAK, "\n")}]
             return [{"type": "text", "text": system_message}] if system_message else []
 
+        def get_client(self):
+            """The SDK client, with every request sent as a STREAM and put back together.
+
+            A whole proposal volume is one long answer. Asked for in one piece, the connection
+            carries nothing for many minutes while the model writes, and a connection that idle
+            gets dropped on the way (a home router, a proxy, a network change): the writer then
+            sat out the 15-minute timeout and asked again, for ever. On 2027-01-01 four volumes
+            of one bid never finished while its short forms all did. A stream keeps data moving
+            the whole time, which is also what Anthropic asks for on long requests. The caller
+            still gets one complete message, so nothing else changes."""
+            client = super().get_client()
+            if not getattr(client, "_streams_everything", False):
+                for api in (client.messages, client.beta.messages):
+                    def create(*, _stream=api.stream, **kwargs):
+                        kwargs.pop("stream", None)
+                        with _stream(**kwargs) as stream:
+                            return stream.get_final_message()
+                    api.create = create
+                client._streams_everything = True
+            return client
+
         def _get_metrics(self, response_usage, *args, **kwargs):
             metrics = super()._get_metrics(response_usage, *args, **kwargs)
             try:

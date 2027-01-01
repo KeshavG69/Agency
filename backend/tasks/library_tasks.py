@@ -21,7 +21,7 @@ from app.worker import celery_app
 from client.library_store import (
     DONE,
     FAILED,
-    OUTPUT,
+    KEPT_FROM_AGENTS,
     PENDING,
     REVIEW,
     SOURCE_TEXT_CHARS,
@@ -124,16 +124,19 @@ def analyse_document_task(self, organization_id: str, item_id: str) -> dict:
                        analysed_version=row.get("version"))
             return {"item_id": item_id, "status": FAILED}
 
+        # Our own note about a subcontractor is not one of the company's document types. Left to
+        # the model it was filed as a "Capture plan" (2027-01-01); it is simply "Other".
+        note = row.get("shelf") == "subcontractor" and name == "Notes from our team.txt"
         result = analyse_document(name, row.get("path") or "", text,
-                                  force_category=row.get("category_override"))
-        status = DONE if (row.get("category_override") or result.confidence >= REVIEW_BELOW) else REVIEW
+                                  force_category=row.get("category_override") or ("other" if note else None))
+        status = DONE if (row.get("category_override") or note or result.confidence >= REVIEW_BELOW) else REVIEW
         fields = {
             **result.model_dump(),
             "status": status, "error": None, "chars": len(text),
             "analysed_version": row.get("version"),
             "source_text": text[:SOURCE_TEXT_CHARS],
         }
-        if row.get("shelf") == OUTPUT:  # listed for people, never in the graph the agents search
+        if row.get("shelf") in KEPT_FROM_AGENTS:  # listed for people, never in the graph the agents search
             store.mark(organization_id, item_id, analysed_at=datetime.now(timezone.utc), **fields)
             return {"item_id": item_id, "status": status, "category": result.category}
         fields["summary_embedding"] = _embed_query(summary_text({**row, **fields}))

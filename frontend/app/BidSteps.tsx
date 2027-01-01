@@ -187,7 +187,10 @@ export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
 }
 
 /** The step line under a bid's title. Each step opens the place its work is done. */
-export function BidSteps({ progress, onOpen }: { progress: BidProgress; onOpen: (tab: TabKey) => void }) {
+export function BidSteps({ progress, onOpen, onReview }: { progress: BidProgress; onOpen: (tab: TabKey) => void; onReview?: boolean }) {
+  // On the Review view the page itself opens with the same sentence: saying it twice costs a
+  // fifth of the window. Any other warning (a passed deadline) still shows there.
+  const repeats = onReview && progress.toFix > 0 && !!progress.blocker?.text.includes("could get this offer rejected");
   return (
     <>
       <ol className="bid-steps" aria-label="Where this bid is">
@@ -216,7 +219,7 @@ export function BidSteps({ progress, onOpen }: { progress: BidProgress; onOpen: 
           </li>
         ))}
       </ol>
-      {progress.blocker && (
+      {progress.blocker && !repeats && (
         <p className={`bid-blocker ${progress.blocker.tone}`} role="status">
           {progress.blocker.text}
         </p>

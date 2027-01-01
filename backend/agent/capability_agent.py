@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 from agno.agent import Agent
+from pydantic import BaseModel, Field
 
 from agent.library_agent import _tokens
 from agent.proposal_grounding import _Grounder, _norm
@@ -332,6 +333,89 @@ def build_matrix(organization_id: str, opp: dict, source_text: str, company: str
     return areas, contacts, stats
 
 
+# ---- gaps a subcontractor covers ----------------------------------------------------------
+class _Cover(BaseModel):
+    id: str = Field(description="The gap's id, as given")
+    partner: str = Field(description="The subcontractor's name, exactly as given")
+    why: str = Field(description="One plain sentence: what is written about them that shows it")
+
+
+class _Covers(BaseModel):
+    covered: list[_Cover] = Field(default_factory=list)
+
+
+# A subcontractor is matched to every requirement the company cannot prove STRONGLY on its own
+# (3 or lower), not only to outright gaps: on a bid where the partner was brought in for the
+# spacecraft work, that work had scored 3 on the company's general record and so was never
+# offered for matching, and the matrix showed the partner covering nothing (2027-01-01).
+_PARTNER_UP_TO = 3
+
+
+def _which(said: str, names: list[str]) -> str | None:
+    """The subcontractor a model meant, by its name on this bid. It may write the name as the
+    company's own files do ("... LLC") or drop a tag the bid's entry carries ("(TEST)"), so one
+    name containing the other counts, as long as exactly one subcontractor fits."""
+    key = lambda x: re.sub(r"[^a-z0-9]+", " ", (x or "").lower()).strip()  # noqa: E731
+    want = key(said)
+    if not want:
+        return None
+    exact = [n for n in names if key(n) == want]
+    if exact:
+        return exact[0]
+    near = [n for n in names if key(n) and (key(n) in want or want in key(n))]
+    return near[0] if len(near) == 1 else None
+
+
+def partner_cover(matrix: dict | None, team: str, names: list[str]) -> dict[str, dict]:
+    """{requirement id: {partner, why}} for the gaps a subcontractor on this bid covers.
+
+    The score is untouched: it says what the COMPANY can prove, and a partner's contract is
+    never the company's own proof. This only says who on the team fills the gap, so a matrix of
+    23 gaps does not hide that the subcontractor was brought in for exactly those (2027-01-01).
+    A name or an id the model made up is dropped."""
+    gaps = [(a["name"], r) for a in (matrix or {}).get("areas") or [] for r in a.get("requirements") or []
+            if r.get("score", 5) <= _PARTNER_UP_TO]
+    if not gaps or not team.strip() or not names:
+        return {}
+    listing = "\n".join(f"{r['id']} | {area} | {r['text']}" for area, r in gaps)
+
+    def build() -> Agent:
+        return Agent(
+            name="CapabilityPartners",
+            model=get_chat_llm_agno(model=settings.CAPABILITY_MODEL, max_tokens=8000, reasoning_effort="low"),
+            instructions=(
+                "A company is bidding with subcontractors. Below are the requirements the company cannot prove "
+                "strongly on its own (GAPS), and everything known about each subcontractor (TEAM). Go through EVERY gap, "
+                "one by one. Mark a gap as covered when what is written about a subcontractor describes that "
+                "kind of work, knowledge, tool or experience: a record of propagation analysis covers a "
+                "requirement to know propagation; a named tool covers a requirement to use such tools. Name the "
+                "ONE subcontractor that fits best and say in one sentence what in its record shows it.\n"                "A requirement about the QUALIFICATIONS OF A ROLE (a degree, years of experience, a clearance, a "
+                "certification for a named position) is covered when a subcontractor supplies the people for "
+                "that role, by its work on this bid, the company's own note or its files. Mark it, and say in "
+                "`why` which part of the qualification its record shows and which part still has to be "
+                "confirmed on the resumes.\n"
+                "A line in the record saying the company or file is a test or made-up is not your concern: "
+                "judge the match as the record is written.\n"
+                "Do not mark a gap when only the company's name, size or industry code would suggest it, when "
+                "the requirement is about the buying agency's OWN systems, stations or plans and the record "
+                "does not mention that agency, or when it is a duty only the prime contractor can hold "
+                "(registration, insurance, licenses, reporting duties). Use only what is written under TEAM.\n\n"
+                "Reply with ONLY a JSON object matching this schema (no prose, no code fences):\n"
+                + json.dumps(_Covers.model_json_schema(), separators=(",", ":"))),
+        )
+
+    found = run_structured(build, f"GAPS (id | area | requirement):\n{listing}\n\nTEAM:\n{team}\n\n"
+                           f"`partner` must be one of these names, exactly: {'; '.join(names)}\n\nReturn the JSON.",
+                           _Covers, label="Capability partners")
+    ids = {r["id"] for _, r in gaps}
+    out: dict[str, dict] = {}
+    for c in found.covered:
+        name = _which(c.partner, names)
+        if c.id in ids and name and c.why.strip():
+            out[c.id] = {"partner": name, "why": c.why.strip()[:300]}
+    return out
+
+
 def matrix_brief(matrix: dict | None, limit: int = 12) -> str:
     """What the writer should lean on and what it must not claim, from a ready matrix."""
     if not matrix or matrix.get("status") != "ready":
@@ -340,7 +424,10 @@ def matrix_brief(matrix: dict | None, limit: int = 12) -> str:
     strong = [f"- {n}: {r['text']} ({r['score']}/5; " +
               ", ".join(e["name"] for e in r.get("evidence") or [] if e.get("verified"))[:120] + ")"
               for n, r in reqs if r.get("score", 0) >= 4][:limit]
-    weak = [f"- {n}: {r['text']} — {r.get('gap') or 'no proof'}" for n, r in reqs if r.get("score", 5) <= 2][:limit]
+    weak = [f"- {n}: {r['text']} — {r.get('gap') or 'no proof'}"
+            + (f" (covered by the subcontractor {r['partner']}: present it as {r['partner']}'s work, never the company's)"
+               if r.get("partner") else "")
+            for n, r in reqs if r.get("score", 5) <= 2][:limit]
     if not strong and not weak:
         return ""
     return ("CAPABILITY MATRIX (proven against the library):\n"

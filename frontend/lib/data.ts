@@ -638,13 +638,15 @@ export interface CapRequirement {
   evidence: CapEvidence[];
   gap?: string | null;
   action?: string | null;
+  partner?: string | null; // a subcontractor on this bid that covers the gap; the score is still the company's own
+  partner_why?: string | null;
 }
 export interface CapabilityMatrix {
   status: "building" | "ready" | "failed" | null;
   error?: string | null;
   areas?: { name: string; requirements: CapRequirement[] }[];
   contacts?: { name: string; role?: string | null; email?: string | null; phone?: string | null; verified: boolean }[];
-  stats?: { requirements: number; gaps: number; strong: number; average: number | null; library_files?: number };
+  stats?: { requirements: number; gaps: number; strong: number; average: number | null; library_files?: number; covered_by_partner?: number };
   file?: { title: string; edit_url?: string | null } | null;
   file_error?: string | null;
   built_at?: string;
@@ -712,6 +714,8 @@ export interface BidPackage {
   plan_stage?: string | null;
   plan_error?: string | null;
   plan_edited_at?: string | null;
+  plan_built_at?: string | null; // when the current plan was settled
+  rewritten?: number; // documents the last build wrote again (0 = it only checked them)
   plan_edited_by?: string | null;
   not_written?: string[]; // documents the last build could not write, by title
   status: "building" | "ready" | "failed" | null;
@@ -974,6 +978,7 @@ export type PreviewBlock =
   | { id: string; kind: "table"; rows: PreviewSpan[][][]; editable: false };
 export interface WriterPreview {
   blocks: PreviewBlock[];
+  note?: string; // why nothing is shown (the file is a government PDF form)
   title: string | null;
   edit_url: string | null;
 }
@@ -1114,7 +1119,10 @@ export type LibraryLegal = Grounded & {
 export interface LibraryDocument {
   item_id: string;
   source?: "upload"; // uploaded straight into Collecct; absent = from SharePoint
-  shelf?: "output" | null; // inside a bid's folder: listed here, never used by the agents
+  // "output": inside a bid's folder. "subcontractor": inside a subcontractor's folder on a bid.
+  // Both are listed here and never searched by the agents as the company's own proof.
+  shelf?: "output" | "subcontractor" | null;
+  subcontractor?: string | null; // whose file it is, on the subcontractor shelf
   name: string;
   path?: string | null;
   web_url?: string | null;

@@ -65,6 +65,14 @@ class SubcontractorStore:
         return list(self.docs.find({"organization_id": organization_id, "opportunity_id": opportunity_id,
                                     "sub_id": sub_id}, hide).sort("uploaded_at", 1))
 
+    def docs_by_sub(self, organization_id: str, opportunity_id: str) -> dict[str, list[dict]]:
+        """{subcontractor id: its files (name and size read, never the text)} for a whole bid."""
+        out: dict[str, list[dict]] = {}
+        for d in self.docs.find({"organization_id": organization_id, "opportunity_id": opportunity_id},
+                                {"_id": 0, "sub_id": 1, "name": 1, "chars": 1}).sort("uploaded_at", 1):
+            out.setdefault(d["sub_id"], []).append(d)
+        return out
+
     def set_doc_text(self, organization_id: str, sub_id: str, item_id: str, text: str | None, note: str | None) -> None:
         self.docs.update_one({"organization_id": organization_id, "sub_id": sub_id, "item_id": item_id},
                              {"$set": {"text": text, "chars": len(text or ""), "read_note": note, "read_at": _now()}})
