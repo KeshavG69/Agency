@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { Opportunity } from "@/lib/data";
-import { bidPackageQuery, sharePointFilesQuery } from "@/lib/queries";
+import { fetchOpportunitySharePointFiles, isPlacing, type Opportunity } from "@/lib/data";
+import { bidPackageQuery, capabilityQuery, queryKeys, requirementsQuery } from "@/lib/queries";
 import { RailCard } from "./RecordLayout";
 
 /**
@@ -34,10 +34,22 @@ export default function RailDocuments({ opp, onAll }: { opp: Opportunity; onAll:
   // here. So the list is read again every 20 seconds, but only while a build is running: each
   // read goes to the company's Drive or SharePoint, and an idle page must not keep calling it.
   const building = useQuery(bidPackageQuery(opp.id)).data?.status === "building";
+  const list = useQuery(requirementsQuery(opp.id)).data;
+  const matrix = useQuery(capabilityQuery(opp.id)).data?.status;
+  const items = list?.items ?? [];
+  const working =
+    building || !!opp.ingesting || list?.status === "reading" || matrix === "building" ||
+    items.some((i) => ["queued", "writing"].includes(i.gen_status ?? "") ||
+      ["queued", "pricing"].includes(i.pricing?.status ?? "") || isPlacing(i.pricing));
+  // Part of the key, so the folder is read once more the moment any of that work ends or adds a file.
+  const mark = [working, matrix, list?.status, items.reduce((n, i) => n + i.files.length, 0)].join("|");
   const { data, isLoading } = useQuery({
-    ...sharePointFilesQuery(opp.id),
+    queryKey: [...queryKeys.sharePointFiles(opp.id), mark],
+    queryFn: () => fetchOpportunitySharePointFiles(opp.id),
+    // The list stays on screen while it is read again, but never another bid's list.
+    placeholderData: (previous, q) => (q?.queryKey[1] === opp.id ? previous : undefined),
     staleTime: 30_000,
-    refetchInterval: building ? 20_000 : false,
+    refetchInterval: working ? 20_000 : false,
     refetchOnWindowFocus: true,
   });
   const has = !!(data?.folder ?? opp.sharepoint_folder)?.folder_id;

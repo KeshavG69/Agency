@@ -2,7 +2,7 @@
 
 import { useTeam } from "./TeamQuestion";
 import { useQuery } from "@tanstack/react-query";
-import type { Opportunity } from "@/lib/data";
+import type { BidPackage, Opportunity, RequirementItem } from "@/lib/data";
 import { bidPackageQuery, requirementsQuery } from "@/lib/queries";
 import type { TabKey } from "@/lib/stores/uiStore";
 
@@ -33,6 +33,8 @@ export type BidProgress = {
   /** Things that could get the offer rejected, from the review. */
   toFix: number;
   notWritten: string[];
+  /** Lines due now with no file and no tick: the offer is not complete without them. */
+  missing: string[];
   priced: boolean;
   priceLine: boolean;
   sent: boolean;
@@ -48,6 +50,16 @@ const day = (iso?: string | null) => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
+/** Whether the package was built. A bid that asks only for forms and a price is built with nothing
+ *  to grade, so the grades alone would leave it looking unwritten for ever. */
+export const wasBuilt = (p?: BidPackage | null): boolean => (p?.grades ?? []).length > 0 || !!p?.built_at;
+
+/** What goes to the government now and has neither a file nor a person's tick. */
+export const linesWithoutFile = (items: RequirementItem[]): string[] =>
+  items
+    .filter((i) => !i.replaced_by_package && i.due_now !== false && i.output !== "email" && !i.pricing_hidden && !i.done && !i.files.length)
+    .map((i) => i.title);
+
 export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
   const items = (useQuery(requirementsQuery(opp.id)).data?.items ?? []).filter((i) => !i.replaced_by_package);
   const pkg = useQuery(bidPackageQuery(opp.id)).data;
@@ -60,10 +72,11 @@ export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
   const priceLines = items.filter((i) => i.production === "price");
   const priced = priceLines.some((i) => i.pricing?.status === "priced");
   const pricing = priceLines.some((i) => i.pricing?.status === "queued" || i.pricing?.status === "pricing");
-  const built = (pkg?.grades ?? []).length > 0;
+  const built = wasBuilt(pkg);
   const building = pkg?.status === "building";
   const toFix = (pkg?.grades ?? []).reduce((n, g) => n + (g.summary?.could_disqualify ?? 0), 0);
   const notWritten = pkg?.not_written ?? [];
+  const missing = linesWithoutFile(items);
   const sent = SENT.includes(opp.stage);
   const decided = ownBid || opp.bid_decision === "Bid" || !!opp.captured_at;
   const read = items.length > 0;
@@ -179,6 +192,7 @@ export function useBidProgress(opp: Opportunity, ownBid: boolean): BidProgress {
     toWrite: writes.length,
     toFix,
     notWritten,
+    missing,
     priced,
     priceLine: priceLines.length > 0,
     sent,

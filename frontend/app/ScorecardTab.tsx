@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type BidPackage, type Opportunity, type PhaseGrade, type RequirementItem } from "@/lib/data";
 import { bidPackageQuery, requirementsQuery } from "@/lib/queries";
 import { useUiStore } from "@/lib/stores/uiStore";
+import { linesWithoutFile } from "@/app/BidSteps";
 import WriterChat, { type ChatFocus } from "@/app/WriterChat";
 
 /**
@@ -64,6 +65,8 @@ export default function ScorecardTab({ opp }: { opp: Opportunity }) {
           <p className="req-muted">
             {p?.status === "failed" && p.error
               ? p.error
+              : p?.built_at
+                ? "This bid asks only for forms and a price, so there is no written document to check here. What each form still needs is listed under What to submit."
               : "Nothing to review yet. Once the documents are written, they are checked here against the solicitation's own rules."}
           </p>
         )}
@@ -174,6 +177,7 @@ function Review({
   const blockers = findings.filter((f) => f.tone === "block").length;
   const blanks = items.reduce((n, i) => n + (i.gaps?.length ?? 0), 0);
   const withBlanks = items.filter((i) => i.gaps?.length).length;
+  const missing = linesWithoutFile(items);
   const fixes = grades.flatMap((g) => g.judgement.fixes);
   const tones = (["block", "clash", "confirm", "thin"] as Tone[]).filter((t) => findings.some((f) => f.tone === t));
   return (
@@ -182,10 +186,15 @@ function Review({
         <h2 className={`rv-headline${blockers ? " bad" : ""}`}>
           {blockers
             ? `${blockers} ${blockers === 1 ? "thing" : "things"} could get this offer rejected`
-            : findings.length
+            : missing.length
+              ? `${missing.length} ${missing.length === 1 ? "part" : "parts"} of this offer ${missing.length === 1 ? "has" : "have"} no file yet`
+              : findings.length
               ? "Nothing that would get it rejected. A few things to look at."
               : "Nothing found to fix"}
         </h2>
+        {missing.length > 0 && (
+          <p className="rv-sub">Not checked, because there is nothing to check: {missing.join(", ")}.</p>
+        )}
         <p className="rv-sub">
           {findings.length
             ? "Go through them one at a time. Each opens at the exact place in its document, where you can change it. Then press Update under What to submit and the check runs again."

@@ -81,7 +81,7 @@ import PipelineBoard from "./PipelineBoard";
 import RecordLayout, { RailCard } from "./RecordLayout";
 import { priorityName } from "@/lib/priority";
 import Logo from "@/components/Logo";
-import { BidSteps, useBidProgress } from "./BidSteps";
+import { BidSteps, useBidProgress, wasBuilt } from "./BidSteps";
 import ContractsView from "./ContractsView";
 import UpcomingView from "./UpcomingView";
 import { OUTCOMES, type Outcome, contractForOpportunityQuery, setOpportunityOutcome } from "@/lib/contracts";
@@ -2056,7 +2056,7 @@ function Detail({
   // and its footer goes straight to the package. So does any bid once its capture is done.
   const ownBid = addedByPerson(opp);
   const pkg = useQuery(bidPackageQuery(opp.id)).data;
-  const pkgBuilt = (pkg?.grades ?? []).length > 0;
+  const pkgBuilt = wasBuilt(pkg);
   const pkgBuilding = pkg?.status === "building";
   const askBuild = useUiStore((s) => s.setBuildPackageFor);
   const teamGate = useTeamGate(opp);
@@ -2318,7 +2318,9 @@ function Detail({
                     ? "The drafts are written. Check what could hold them back before they go out."
                     : progress.current.key === "price"
                       ? "The drafts are ready. The price is the last piece."
-                      : "Everything is ready. Download the files, send them yourself, then mark the bid Submitted."
+                      : progress.missing.length
+                        ? `Not complete yet. No file for: ${progress.missing.join(", ")}. Add each one, or tick it if it isn't needed.`
+                        : "Everything is ready. Download the files, send them yourself, then mark the bid Submitted."
                 : autoStart === "reading"
                   ? "Writing starts by itself when the files are read. This takes a few minutes; you can leave this page open on any tab."
                   : pkgBuilding

@@ -33,7 +33,9 @@ class PhaseItem(BaseModel):
     title: str = Field(description="Short name, as the solicitation names it")
     kind: ItemKind
     production: Production = Field("write", description="write = we draft it; sign = a person signs or "
-                                   "attests; price = pricing; provide = an existing company document")
+                                   "attests; price = the figures themselves (a rate schedule, a price table), which "
+                                   "the pricing tool fills and NO writer ever sees; provide = an existing "
+                                   "company document")
     output: Literal["document", "slides", "form", "email"] = Field(
         "document", description="slides for a pitch or briefing deck; form for a government form to "
                                 "complete; email for a required email; otherwise document")
@@ -139,7 +141,15 @@ items - everything that round needs, each as its own item:
   file, it is its own item;
 - a presentation or pitch (output "slides"), with its time limit and required content;
 - forms and signed statements (production "sign", output "form");
-- prices and cost volumes (production "price");
+- prices (production "price"). A price item is never given to a writer, so it must hold figures
+  only. A price or cost VOLUME usually also asks for writing: past performance, assumptions and
+  basis of estimate, subcontractor information, financial and organisational statements, conflict
+  of interest, agreement to terms. Such a volume is TWO kinds of item: the volume itself, under
+  its own name, production "write", with every written part in its `detail` in order, a line
+  saying which priced sheets go in it, and that no price figure is to be written; and each priced
+  sheet the solicitation names (a schedule of rates, a price table), production "price" (if it
+  names none, one item "<the volume's name> - Prices"). A volume that is only figures is one
+  "price" item;
 - required emails, such as a receipt confirmation (output "email").
 Set needs_restricted when the item can't be finished from the public files: it depends on
 withheld documents, on site visits, or is developed together with the government.
@@ -194,8 +204,11 @@ def fold_parts(bid: BidPhases) -> int:
         for item in phase.items:
             home = files.get(_norm(item.part_of or "")) if item.part_of else None
             # Prices stay apart (a price never goes inside a technical file), and so does what
-            # a person signs or the company attaches.
-            if home is None or home is item or item.production != "write" or item.output != "document":
+            # a person signs or the company attaches. Nor does writing go inside a price item: no
+            # writer is given one, so the part would never be written (2027-01-01: the past
+            # performance of a price volume).
+            if (home is None or home is item or home.production == "price"
+                    or item.production != "write" or item.output != "document"):
                 keep.append(item)
                 continue
             if _norm(item.title) not in _norm(home.detail):
