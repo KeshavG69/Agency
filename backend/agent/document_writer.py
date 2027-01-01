@@ -469,9 +469,10 @@ def bid_tools(opp: dict, workdir: Path, on_call=None, forms: dict[str, bytes] | 
 
         found = pdf_forms.fields(path.read_bytes())
         if not found:
-            return (f"{f['name']} has no fields to type into ({pdf_forms.page_count(path.read_bytes())} pages). "
-                    "It is still the government's form: hand it back with fill_government_form(name, {}) "
-                    "and list in `gaps` what the signer must write in each block.")
+            return (f"{f['name']} has no fields to type into ({pdf_forms.page_count(path.read_bytes())} pages): "
+                    "it is a flat print. It is still the government's form. Write on it instead: "
+                    "government_pdf_words(name, page) for the page(s) that are the form, then "
+                    "write_on_government_pdf, keeping only those pages.")
         return "\n".join(
             f"p{x['page']} | {x['name']} | {x['kind']}"
             + (f" (on = {x['options'][0]})" if x["kind"] == "checkbox" and x["options"] else "")
@@ -522,6 +523,81 @@ def bid_tools(opp: dict, workdir: Path, on_call=None, forms: dict[str, bytes] | 
             said.append("No such field, nothing written: " + ", ".join(report["unknown"]) + ".")
         return " ".join(said)
 
+    def government_pdf_words(name: str, page: int) -> str:
+        """For a government PDF with NO fields to type into (a flat print: a form or a price
+        schedule that is just a printed page, often a page or two inside the solicitation itself):
+        list every printed word on one page with where it sits, so you can find the box each of
+        your answers belongs in. Positions are in points from the page's TOP-LEFT corner, as
+        `x0,top,x1,bottom | word`. Look at the page first with open_bid_file(name, pages)."""
+        got = _pdf(name)
+        if isinstance(got, str):
+            return got
+        f, path = got
+        if on_call:
+            on_call("bid", f"form fields {f['name']}", None)
+        from utils import pdf_forms
+
+        try:
+            found = pdf_forms.words(path.read_bytes(), int(page))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("government_pdf_words %s p%s: %s", name, page, exc)
+            return "Couldn't read the words of that page."
+        if not found["words"]:
+            return (f"Page {page} has no readable words (a scan). Page size {found['width']} x {found['height']} "
+                    "points: place your text by eye from the page image.")
+        lines = "\n".join(f"{w['x0']},{w['top']},{w['x1']},{w['bottom']} | {w['text']}" for w in found["words"])
+        return f"Page {page}: {found['width']} x {found['height']} points (x right, y down from the top-left).\n" + lines[:14000]
+
+    def write_on_government_pdf(name: str, pages: str, marks: list[dict], save_as: str = "") -> ToolResult | str:
+        """Hand back a FLAT government PDF (no fields) as your document with the company's answers
+        written on its pages, the way a person writes on a printed form. Nothing printed on the
+        page is changed. You get the written pages back as images: CHECK every entry sits inside
+        its box, and call again with corrected marks if one does not (each call starts again from
+        the government's clean pages, so always send the full list).
+
+        name: the government's file, as list_bid_files names it.
+        pages: the pages that ARE the form, e.g. "49-50" or "1". Keep only those: never hand back
+          a whole solicitation because one of its pages is a form.
+        marks: [{"page": 49, "x": 868.0, "y": 300.5, "text": "44.56", "size": 9}, ...]. `page` is
+          the page number in the government's file. x and y are points from that page's top-left
+          (from government_pdf_words); y is the line the text sits on. To write an amount in a
+          box that prints a "$", start just right of it: x = that $'s x1 + 3, y = its bottom - 1.
+          Make the text small enough to fit its box.
+        save_as: the file's name when you keep only some pages, saying what those pages are
+          (e.g. "Schedule B - Description and Price.pdf"). Leave empty to keep the government's
+          own file name when you hand back the whole file.
+
+        Write what the company knows. A box you have no answer for stays empty and is named in
+        `gaps`. Signatures and dates-signed are left for a person."""
+        got = _pdf(name)
+        if isinstance(got, str):
+            return got
+        f, path = got
+        if on_call:
+            on_call("bid", f"fill form {f['name']}", None)
+        from utils import pdf_forms
+
+        try:
+            keep = [n + 1 for n in _pick(pages, pdf_forms.page_count(path.read_bytes()))] if pages else None
+            data = pdf_forms.write_on(path.read_bytes(), marks or [], keep)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("write_on_government_pdf %s: %s", name, exc)
+            return f"Couldn't write on that PDF: {str(exc)[:200]}"
+        own_name = Path(save_as.strip() or f.get("save_as") or f["name"]).name
+        if not own_name.lower().endswith(".pdf"):
+            own_name += ".pdf"
+        forms[own_name] = data
+        out = workdir / "filled" / own_name
+        out.parent.mkdir(exist_ok=True)
+        out.write_bytes(data)
+        said = (f'Kept "{own_name}": the government\'s own page(s) with {len(marks or [])} entries written on, '
+                f"as its own file. {len(forms)} file(s) are now your document. Check the images.")
+        try:
+            images, shown, total = _page_images(out, "1-6")
+            return ToolResult(content=said + f" Pages {shown} of {total} attached.", images=images)
+        except Exception:  # noqa: BLE001 — the file is kept even when it can't be shown
+            return said
+
     def hand_back_government_file(name: str, filled: str) -> str:
         """Hand back a file the government supplied to be FILLED IN (an Excel price sheet or
         schedule, a Word template or questionnaire) as your document, under the government's own
@@ -554,7 +630,7 @@ def bid_tools(opp: dict, workdir: Path, on_call=None, forms: dict[str, bytes] | 
                 f"{len(forms)} file(s) are now your document.")
 
     return [list_bid_files, open_bid_file, government_form_fields, fill_government_form,
-            hand_back_government_file]
+            hand_back_government_file, government_pdf_words, write_on_government_pdf]
 
 
 # ---- one cache for all the writers of a bid -------------------------------------------------
@@ -680,7 +756,9 @@ def write_with_skill(organization_id: str, opp: dict, outline: dict, item: dict,
         + "DECIDE FIRST WHICH FILE THIS GOES IN. If the government supplies, among the solicitation's files, "
           "the very file THIS document is to be submitted in (a form, a template, a sheet to fill in), do not "
           "rebuild it: fill theirs and hand it back under the government's own name, one file each, never "
-          "merged or renamed. A PDF: government_form_fields, then fill_government_form. A Word or Excel "
+          "merged or renamed. A PDF: government_form_fields, then fill_government_form; if it has no fields "
+          "(a flat print, often a page or two inside the solicitation), government_pdf_words, then "
+          "write_on_government_pdf, keeping only the pages that are the form. A Word or Excel "
           "file: open_bid_file, fill a copy with run_python, then hand_back_government_file. That is what "
           "\"reproduce the form faithfully\" means when the file itself is supplied, and it comes before any "
           "other instruction about how to lay this document out. If the government supplies no such file "

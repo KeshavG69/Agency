@@ -89,7 +89,7 @@ def test_each_form_is_kept_as_its_own_file_under_the_governments_name(tmp_path, 
                                                        {"name": "Amendment 0002 SF 30.pdf", "data": _form(pages=5)},
                                                        {"name": "Resume Template.docx", "data": b"docx"}])
     steps, forms = [], {}
-    _, _, list_fields, fill_form, _ = dw.bid_tools({"id": "x"}, tmp_path, lambda *a: steps.append(a[1]), forms=forms)
+    _, _, list_fields, fill_form, *_ = dw.bid_tools({"id": "x"}, tmp_path, lambda *a: steps.append(a[1]), forms=forms)
     listing = list_fields("0001 SF 30")
     assert "ContractorNameAdd" in listing and "signature" in listing and "N0017327R0002" in listing
     said = fill_form("Amendment 0001 SF 30.pdf", {"ContractorNameAdd": "Nexagen Networks, Inc.", "ContSignature": "me"})
@@ -134,3 +134,32 @@ def test_two_amendments_are_saved_as_two_files_never_one(monkeypatch):
     assert titles == ["signed copy.pdf", "Amendment 0001 SF 30.pdf", "Amendment 0002 SF 30.pdf"]  # a person's upload stays
     assert edits["pages"] == 7 and edits["gen_status"] == "written"
     assert any("Earlier copies" in g and "Acknowledgments (SF 30).pdf" in g for g in edits["gaps"])  # the merged one is named
+
+
+def _flat(pages: int = 3) -> bytes:
+    """A flat print: words on the page, nothing to type into."""
+    import io
+
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(600, 400))
+    for n in range(pages):
+        c.setFont("Helvetica", 10)
+        c.drawString(100, 300, f"Unit Price page{n + 1} $")
+        c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def test_a_flat_page_is_written_on_and_cut_to_the_pages_that_are_the_form():
+    flat = _flat()
+    found = pdf_forms.words(flat, 2)
+    dollar = next(w for w in found["words"] if w["text"] == "$")
+    assert found["width"] == 600 and 90 < dollar["top"] < 110  # measured from the TOP of the page
+    out = pdf_forms.write_on(flat, [{"page": 2, "x": dollar["x1"] + 3, "y": dollar["bottom"] - 1, "text": "44.56"}], [2])
+    assert pdf_forms.page_count(out) == 1
+    after = pdf_forms.words(out, 1)["words"]
+    price = next(w for w in after if w["text"] == "44.56")
+    assert "page2" in [w["text"] for w in after]            # the government's print is still there
+    assert price["x0"] > dollar["x1"] and abs(price["bottom"] - dollar["bottom"]) < 4  # beside its $, same line

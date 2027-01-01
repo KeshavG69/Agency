@@ -10,8 +10,12 @@ Three functions, all bytes in and bytes out, no storage and no model:
                          tells a person or a model which block it is)
   fill(pdf, values, pages)  the PDF with those fields set, optionally cut to some pages
   page_count(pdf)
-A PDF with no fields (a scan, a flat print) comes back unchanged from fill(): there is nothing
-to type into, and the signer completes it by hand or in Acrobat.
+A PDF with no fields (a flat print) has nothing to type into, so it is written ON instead, the
+way a person writes on a printed form:
+  words(pdf, page)       every printed word on a page with where it sits, so a model can find
+                         the box a value belongs in (the "$" printed in a price cell, a label)
+  write_on(pdf, marks, pages)  the PDF with text drawn on top at those spots, optionally cut to
+                         the pages that are the form
 """
 from __future__ import annotations
 
@@ -230,3 +234,57 @@ def filled_text(data: bytes) -> str:
     rows = [f'{f["label"] or f["name"]}: {f["value"]}' for f in fields(data)
             if f["value"] and f["kind"] != "signature" and f["value"] != "/Off"]
     return ("ENTERED IN THE FORM'S FIELDS:\n" + "\n".join(rows)) if rows else ""
+
+
+def words(data: bytes, page: int) -> dict:
+    """The printed words of one page (1 = first) and where each sits, in points from the page's
+    TOP-LEFT corner: {"width", "height", "words": [{"text", "x0", "top", "x1", "bottom"}]}."""
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        if not 1 <= page <= len(pdf.pages):
+            raise ValueError(f"The file has {len(pdf.pages)} pages.")
+        pg = pdf.pages[page - 1]
+        found = pg.extract_words(keep_blank_chars=False, use_text_flow=False)
+        return {"width": round(float(pg.width), 1), "height": round(float(pg.height), 1),
+                "words": [{"text": w["text"], "x0": round(w["x0"], 1), "top": round(w["top"], 1),
+                           "x1": round(w["x1"], 1), "bottom": round(w["bottom"], 1)} for w in found]}
+
+
+def write_on(data: bytes, marks: list[dict], pages: list[int] | None = None) -> bytes:
+    """The PDF with text drawn on top of its pages. Each mark is {"page", "x", "y", "text"} and
+    optionally "size" (default 9): x and y are points from the page's TOP-LEFT corner, and y is
+    the line the text sits on (its baseline). Nothing already on the page is changed or removed.
+    `pages` keeps only those pages (1 = first), in that order."""
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+
+    reader = _reader(data)
+    writer = PdfWriter()
+    writer.append(reader)
+    by_page: dict[int, list[dict]] = {}
+    for m in marks or []:
+        by_page.setdefault(int(m["page"]), []).append(m)
+    for number, todo in by_page.items():
+        if not 1 <= number <= len(writer.pages):
+            raise ValueError(f"The file has {len(writer.pages)} pages: there is no page {number}.")
+        page = writer.pages[number - 1]
+        box = page.mediabox
+        width, height = float(box.width), float(box.height)
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=(width, height))
+        for m in todo:
+            c.setFont("Helvetica", float(m.get("size") or 9))
+            c.drawString(float(box.left) + float(m["x"]), float(box.bottom) + height - float(m["y"]), str(m["text"]))
+        c.save()
+        page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    if pages:
+        cut = PdfWriter()
+        for n in pages:
+            if not 1 <= n <= len(writer.pages):
+                raise ValueError(f"The file has {len(writer.pages)} pages: there is no page {n}.")
+            cut.add_page(writer.pages[n - 1])
+        writer = cut
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
