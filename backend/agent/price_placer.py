@@ -135,4 +135,11 @@ def place_price(organization_id: str, opp: dict, item: dict, source_text: str, p
 
     if getattr(result, "status", None) == RunStatus.error:
         raise RuntimeError(f"The price agent's run failed: {str(result.content or '')[:500]}")
+    # The agent's filled copy is its decision made. If it saved one under filled/ for a file the
+    # government supplied but never called the hand-back tool, the copy is still taken.
+    for made in sorted((workdir / "filled").glob("*")) if (workdir / "filled").is_dir() else []:
+        if made.is_file() and (workdir / "bid" / made.name).is_file() and made.name not in handed:
+            logger.info("Price agent: took %s from filled/ (not handed back by tool)", made.name)
+            handed[made.name] = made.read_bytes()
+    logger.info("Price agent: %d file(s); reply: %s", len(handed), str(result.content or "")[:600])
     return {"files": list(handed.items()), "summary": _summary_of(result), "workdir": str(workdir)}
