@@ -1,5 +1,6 @@
 "use client";
 
+import CuiNote from "@/app/CuiNote";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -580,6 +581,7 @@ export default function RequirementsTab({ opp }: { opp: Opportunity }) {
       </div>
 
       <PackageBuild opp={opp} />
+      <CuiNote also="including amendments and signed files" />
 
       {r.summary && <p className="req-summary">{r.summary}</p>}
       {r.solicitation_type === "rfi" && (

@@ -1983,3 +1983,11 @@ a.rdocs-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px
 .mkt-points { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--ink); display: flex; flex-direction: column; gap: 5px; }
 .mkt-foot { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--border); max-width: 80ch; }
 @media (max-width: 720px) { .mkt-award { grid-template-columns: 1fr auto; } .mkt-award .req-muted { grid-column: 1 / -1; } }
+
+/* The CUI reminder beside every upload (CuiNote). */
+.cui-note {
+  font-size: 12px; line-height: 1.45; color: var(--muted); margin: 8px 0; padding: 6px 10px; max-width: 78ch;
+  border: 1px solid color-mix(in srgb, var(--watch) 45%, transparent);
+  background: color-mix(in srgb, var(--watch) 8%, transparent); border-radius: var(--radius);
+}
+.cui-note b { color: var(--ink); font-weight: 600; }

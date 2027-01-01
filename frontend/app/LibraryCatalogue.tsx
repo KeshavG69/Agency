@@ -1,5 +1,6 @@
 "use client";
 
+import CuiNote from "@/app/CuiNote";
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -365,6 +366,7 @@ export default function LibraryCatalogue({ isAdmin }: { isAdmin?: boolean }) {
         Upload active contracts, past proposals, past performance and resumes. They&apos;re read and sorted
         automatically, and the writers use them to draft your proposals.
         {uploadControl}
+        <CuiNote also="including from the SharePoint or Google Drive folders you connect" />
       </div>
     );
 
@@ -397,6 +399,7 @@ export default function LibraryCatalogue({ isAdmin }: { isAdmin?: boolean }) {
           </button>
         )}
       </div>
+      <CuiNote also="including from the SharePoint or Google Drive folders you connect" />
       <div className="lib-shelves" role="tablist" aria-label="Library">
         {[{ key: "all", label: "Everything" } as const, ...SHELVES].map((s) => (
           <button
