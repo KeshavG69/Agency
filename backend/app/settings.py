@@ -187,6 +187,15 @@ class Settings(BaseSettings):
     # Jev (TypeSafe) via OpenRouter: a cheap decision model (probabilities, no prose) used to match
     # re-read checklist items and to check the Analyst's "blockers" against the company's files.
     JEV_MODEL: str = "typesafe/jev-1.14"
+    # First look at a new SAM.gov notice (agent/first_pass.py): Jev sorts it for a fraction of a
+    # cent, and only a notice with a real chance of a bid goes on to the Analyst. Off = every
+    # notice goes to the Analyst, as before.
+    FIRST_PASS_ENABLED: bool = True
+    # TOKENS of notice text Jev may read (its window is 262k). Not characters.
+    FIRST_PASS_MAX_TOKENS: int = 150_000
+    # A notice goes to the Analyst when Jev gives a bid at least this chance. Low on purpose:
+    # hiding a real bid costs far more than one extra Analyst run.
+    FIRST_PASS_MIN_BID: float = 0.10
     # Grading a drafted submission against its own solicitation (agent/proposal_grader.py). It
     # reads as an evaluator and must quote the document for every finding, so not the cheap model.
     # GPT-6 Luna (2026-12-23, the user's call, to cut cost): $0.10/$0.50 per million tokens against

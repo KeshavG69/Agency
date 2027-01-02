@@ -2483,6 +2483,32 @@ function OutcomeCard({
   );
 }
 
+// A notice the quick first look set aside: one press sends it to the Analyst for the full read.
+function FullAnalysis({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const [state, setState] = useState<"idle" | "busy" | "sent" | "failed">("idle");
+  const run = async () => {
+    setState("busy");
+    try {
+      await analyzeSelected([id]);
+      setState("sent");
+      // The Analyst takes about a minute; look again then so the new verdict shows by itself.
+      window.setTimeout(() => void qc.invalidateQueries(), 60_000);
+    } catch {
+      setState("failed");
+    }
+  };
+  if (state === "sent") return <p className="rationale">Sent to the Analyst. The full verdict shows here in about a minute.</p>;
+  return (
+    <p className="rationale">
+      <button className="btn" onClick={run} disabled={state === "busy"}>
+        {state === "busy" ? "Sending…" : "Run the full analysis"}
+      </button>
+      {state === "failed" && <span> That did not go through. Try again.</span>}
+    </p>
+  );
+}
+
 function InfoTab({ opp }: { opp: Opportunity }) {
   const rows: [string, string, boolean?][] = [
     ["Agency", opp.agency ?? "—"],
@@ -2504,8 +2530,9 @@ function InfoTab({ opp }: { opp: Opportunity }) {
     <>
       {opp.analyst_rationale && (
         <>
-          <div className="sec-title first">Analyst verdict</div>
+          <div className="sec-title first">{opp.analyzed_by === "first_pass" ? "First look" : "Analyst verdict"}</div>
           <p className="rationale">{opp.analyst_rationale}</p>
+          {opp.analyzed_by === "first_pass" && <FullAnalysis id={opp.id} />}
         </>
       )}
       {/* The same judgement the rationale explains in prose — as a meter plus each risk
@@ -3156,6 +3183,7 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
   const [uei, setUei] = useState("");
   // Held as the raw comma-separated string the admin types; split server-side on save.
   const [keywords, setKeywords] = useState("");
+  const [description, setDescription] = useState("");
   const [savingOrg, setSavingOrg] = useState(false);
   // Its own flag, not savingOrg: the SAM.gov re-pull is the slow path (live fetch + site
   // scrape + the research agent) and should say so rather than hide behind "Saving…".
@@ -3191,6 +3219,7 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
     setOrgName(org.name ?? "");
     setUei(org.uei ?? "");
     setKeywords((org.keywords ?? []).join(", "));
+    setDescription(org.company_profile?.description ?? "");
   }, [org?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Single action: save the name, UEI and keywords — and re-pull the SAM.gov profile ONLY
@@ -3210,14 +3239,18 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
         name: orgName.trim(),
         uei: uei.trim(),
         keywords: keywords, // raw comma-separated; the server splits + de-dupes
+        description: description,
       });
       let merged = updated;
       const nextUei = uei.trim().toUpperCase();
       const prevUei = (org?.uei ?? "").trim().toUpperCase();
       if (nextUei && nextUei !== prevUei) {
         try {
-          const details = await organizationsApi.lookupUei();
-          merged = { ...updated, company_details: details };
+          await organizationsApi.lookupUei();
+          // The lookup also writes the description from the company's website (unless an
+          // admin wrote their own), so read the organisation back and show it.
+          merged = await organizationsApi.getMyOrganization();
+          setDescription(merged.company_profile?.description ?? "");
           setOrgMsg("Saved — company details pulled from SAM.gov.");
         } catch (e) {
           setOrgMsg("Saved. SAM.gov lookup failed: " + errText(e, "try again."));
@@ -3244,8 +3277,11 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
     setOrgMsg(null);
     try {
       const details = await organizationsApi.lookupUei();
+      // The lookup may also have written the description from the company's website.
+      const fresh = await organizationsApi.getMyOrganization().catch(() => null);
+      if (fresh) setDescription(fresh.company_profile?.description ?? "");
       qc.setQueryData(queryKeys.organization, (prev: OrgBundle | undefined) =>
-        prev ? { ...prev, org: { ...prev.org, company_details: details } } : prev,
+        prev ? { ...prev, org: { ...(fresh ?? prev.org), company_details: details } } : prev,
       );
       setOrgMsg("Company details re-pulled from SAM.gov.");
     } catch (e) {
@@ -3348,6 +3384,23 @@ function OrgPanel({ meEmail, isAdmin }: { meEmail: string; isAdmin: boolean }) {
                   this says what you&apos;re <i>good at</i>. The agents rank matching opportunities
                   higher — nothing is ever filtered out for not matching, and they match on meaning
                   (&ldquo;secure software factory&rdquo; counts as DevSecOps).
+                </div>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label style={orgLabel}>Description · what the company actually does</label>
+                <textarea
+                  className="search"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  maxLength={2000}
+                  rows={4}
+                  placeholder="e.g. Systems engineering and IT services for defense agencies: networks, cybersecurity, cloud and software. We do not make or resell parts."
+                  style={{ height: "auto", padding: "8px 12px", lineHeight: 1.5, resize: "vertical" }}
+                />
+                <div style={{ fontSize: 11.5, color: "var(--faint)" }}>
+                  {description.trim()
+                    ? "Every agent judges fit against this, so keep it true. It was first written from your website when the UEI was saved; your edits are kept."
+                    : "Empty. Without it the agents judge fit from your NAICS codes alone and will recommend work you do not do. Write a few sentences, or use Refresh to write it from your website."}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 10, alignItems: "center" }}>

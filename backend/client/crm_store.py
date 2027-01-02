@@ -463,7 +463,7 @@ class CRMStore:
             {"$set": {"outreach_drafts": drafts, "outreach_drafted_at": _utc_now()}},
         )
 
-    def apply_verdict(self, opportunity_id: str, verdict: AnalystVerdict) -> bool:
+    def apply_verdict(self, opportunity_id: str, verdict: AnalystVerdict, by: str = "analyst") -> bool:
         """Write an Analyst verdict. Returns True when a HUMAN decision was kept instead.
 
         A rep's manual call (`set_decision`, which sets `decision_overridden`) outranks the
@@ -488,6 +488,9 @@ class CRMStore:
                 "risk_level": verdict.risk_level,
                 "risk_factors": [f.model_dump() for f in verdict.risk_factors],
                 "analyzed_at": _utc_now(),
+                # "analyst" or "first_pass" (Jev's first look, agent/first_pass.py): a full
+                # Analyst verdict is never replaced by a first look.
+                "analyzed_by": by,
                 # Analyst-done is the single choke point where a manual opp leaves the
                 # "Ingesting" section: it gains a verdict and the flag clears in one write.
                 "ingesting": False,

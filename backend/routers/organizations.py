@@ -113,6 +113,10 @@ class OrgUpdateRequest(BaseModel):
     pricing_allowed: str | list[str] | None = None
     # How the company writes, in its own words; wins over the learned voice (agent/voice_profile.py).
     voice_notes: str | None = None
+    # What the company actually does, in a few sentences: the text every agent weighs fit against
+    # (agent/company_profile.py). Written from the company's website when the UEI is looked up;
+    # an admin's own wording is kept from then on.
+    description: str | None = None
 
 
 def _with_workflow(org: dict) -> dict:
@@ -180,6 +184,23 @@ def update_organization(body: OrgUpdateRequest, current_user: dict = Depends(req
         if len(body.voice_notes) > 4000:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Keep the notes under 4,000 characters.")
         updates["settings.voice_notes"] = body.voice_notes.strip()
+    if body.description is not None:
+        text = body.description.strip()
+        if len(text) > 2000:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Keep the description under 2,000 characters.")
+        org_now = get_organization_crud().get_by_id(current_user["organization_id"]) or {}
+        stored = ((org_now.get("company_profile") or {}).get("description") or "").strip()
+        if text != stored:  # the form sends it on every save: only a real change is an edit
+            if text:
+                # The admin's own words: no longer the website's, so its source link goes, and
+                # a later UEI lookup will not write over it.
+                updates["company_profile"] = {
+                    **(org_now.get("company_profile") or {}),
+                    "description": text, "source_url": "", "generated": False,
+                    "edited_by": current_user.get("email") or str(current_user.get("_id")),
+                }
+            else:
+                updates["company_profile"] = {}  # cleared: the next UEI lookup writes a fresh one
     if body.sam_feed is not None:
         if body.sam_feed.enabled is not None:
             updates["settings.sam_feed.enabled"] = body.sam_feed.enabled

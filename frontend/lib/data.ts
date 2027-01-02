@@ -128,6 +128,8 @@ export interface Opportunity {
   description?: string;
   link?: string | null;
   analyzed_at?: string;
+  // "first_pass" = sorted by the quick first look only; the Analyst has not read it.
+  analyzed_by?: string;
   calls?: CallItem[];
   tasks?: TaskItem[];
   documents?: DocItem[];
