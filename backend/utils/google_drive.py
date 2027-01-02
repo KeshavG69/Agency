@@ -15,8 +15,11 @@ employee: someone with access only through a group doesn't see that file. That f
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import logging
 import mimetypes
+from contextlib import contextmanager
 from typing import Iterator
 from urllib.parse import quote, urlencode
 
@@ -136,13 +139,84 @@ def _child(parent: str, name: str, drive_id: str, account_id: str, folder: bool)
     return next(_children(parent, drive_id, account_id, extra), None)
 
 
+_lock_client = None
+_JUST_MADE = 180  # seconds a new folder is remembered: Drive's search can trail a create by a moment
+
+
+def _redis():
+    global _lock_client
+    if _lock_client is None:
+        import redis
+
+        from app.settings import settings
+
+        _lock_client = redis.Redis.from_url(f"{settings.redis_base_url}/0", socket_timeout=10,
+                                            socket_connect_timeout=5, decode_responses=True)
+    return _lock_client
+
+
+@contextmanager
+def _one_at_a_time(what: str):
+    """Hold a lock shared by the web server and every worker while one folder is made, and give
+    the caller a small memory of what was made under it: `made.get()` is the folder the last
+    holder created (or None), `made.set(folder)` records this one. Listing alone is not enough,
+    because Drive's search can miss a folder for a moment after it is created.
+
+    Without Redis, or after a minute of waiting, it goes ahead unlocked and with no memory: a
+    second folder is untidy, but a file that is not saved at all is worse."""
+    key = hashlib.sha1(what.encode()).hexdigest()
+    lock, held, client = None, False, None
+    try:
+        client = _redis()
+        lock = client.lock(f"gdrive:folder:{key}", timeout=120, blocking_timeout=60)
+        held = lock.acquire()
+    except Exception as exc:  # noqa: BLE001
+        client = None
+        logger.warning("Google Drive folder lock unavailable, going ahead without it: %s", type(exc).__name__)
+
+    class _Made:
+        @staticmethod
+        def get() -> dict | None:
+            try:
+                raw = client.get(f"gdrive:made:{key}") if client else None
+                return json.loads(raw) if raw else None
+            except Exception:  # noqa: BLE001
+                return None
+
+        @staticmethod
+        def set(folder: dict) -> None:
+            try:
+                if client:
+                    client.set(f"gdrive:made:{key}", json.dumps(folder), ex=_JUST_MADE)
+            except Exception:  # noqa: BLE001 — the folder exists either way
+                pass
+
+    try:
+        yield _Made
+    finally:
+        if held:
+            try:
+                lock.release()
+            except Exception:  # noqa: BLE001 — it expired, or Redis went away: nothing left to free
+                pass
+
+
 def ensure_folder(parent: str, name: str, account_id: str, drive_id: str = MY_DRIVE) -> dict:
-    """The child folder `name`, created if missing. Drive allows duplicate names, so look first."""
+    """The child folder `name`, created if missing. Drive allows duplicate names, so look first,
+    and look again once no one else can be making the same folder: a subcontractor's note and its
+    file, saved at the same moment by two processes, each made a "Subcontractors" folder 0.3
+    seconds apart, and the two files were split between them (2027-01-01)."""
     found = _child(parent, name, drive_id, account_id, folder=True)
     if found:
         return found
-    body = {"name": name, "mimeType": _FOLDER, "parents": [parent]}
-    made = _call("POST", f"{_API}/files?{_ALL_DRIVES}&fields={_ITEM}", account_id, body)
+    with _one_at_a_time(f"{account_id}:{parent}:{name}") as just_made:
+        found = _child(parent, name, drive_id, account_id, folder=True) or just_made.get()
+        if found:
+            return found
+        body = {"name": name, "mimeType": _FOLDER, "parents": [parent]}
+        made = _call("POST", f"{_API}/files?{_ALL_DRIVES}&fields={_ITEM}", account_id, body)
+        if made and made.get("id"):
+            just_made.set(made)
     if not made or not made.get("id"):
         raise SharePointWriteError(f"Could not create the Google Drive folder '{name}'.")
     return made
