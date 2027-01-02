@@ -40,11 +40,16 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
     if sam_paused(opp, requested):  # includes runs queued before the switch went off
         return {"id": opp.get("id"), "skipped": "SAM_DAILY_SCAN_ENABLED is off"}
     crm = get_crm_store()
+    # Jev's first look: a new notice with no real chance of a bid is set aside here for a
+    # fraction of a cent, and the Analyst is kept for the ones worth its reasoning.
+    from agent import first_pass
+
+    quick = first_pass.first_look(opp) if first_pass.applies(opp, requested) else None
     try:
-        verdict = analyze_opportunity(opp)
+        verdict = quick or analyze_opportunity(opp)
         # A No-Bid on a "blocker" the company's own files answer (a clearance its proposals state)
         # is a wrong No-Bid: check them, and if they settle it, judge once more with that fact.
-        if verdict.bid_decision == "No-Bid" and opp.get("organization_id"):
+        if not quick and verdict.bid_decision == "No-Bid" and opp.get("organization_id"):
             from agent.blocker_check import disproved_blockers
 
             evidence = disproved_blockers(str(opp["organization_id"]), verdict)
@@ -69,7 +74,8 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
             raise
         raise self.retry(exc=exc)
 
-    human_owned = crm.apply_verdict(opp["id"], verdict)
+    human_owned = crm.apply_verdict(opp["id"], verdict,
+                                    by=first_pass.FIRST_PASS if quick else "analyst")
 
     # A bid we'd pursue may have documents SAM.gov doesn't post (CUI, by request). Find them now
     # and draft the request, so the rep isn't writing a white paper from the attachments alone.
@@ -90,7 +96,8 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
             name=f"Call: {name}",
             talking_point=verdict.call_action.talking_point,
         )
-    elif verdict.bid_decision == "Watch":
+    elif verdict.bid_decision == "Watch" and not quick:
+        # (A first-look Watch is re-checked by the system, below, but is not worth a card.)
         crm.create_task(opp["id"], name=f"Revisit: {name}", description=verdict.rationale)
 
     # Keep the reasoning, not just the verdict. A No-Bid is recorded as ok=False so the
@@ -98,7 +105,8 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
     record_event(
         str(opp.get("organization_id") or ""), "analyst", "opportunity", str(opp["id"]),
         (f"Analysis refreshed — the rep's decision stands (Analyst would say {verdict.bid_decision})"
-         if human_owned else f"{verdict.bid_decision} — priority {verdict.priority_score}"),
+         if human_owned else f"{verdict.bid_decision} — priority {verdict.priority_score}"
+         + (" (first look)" if quick else "")),
         verdict.rationale, ok=verdict.bid_decision != "No-Bid",
     )
 
@@ -110,7 +118,8 @@ def analyze_opportunity_task(self, opp: dict, requested: bool = False) -> dict:
         from tasks.action_plan_tasks import request_replan  # lazy: avoid an import cycle
 
         request_replan(str(opp["organization_id"]))
-    return {"id": opp["id"], "decision": verdict.bid_decision, "priority": verdict.priority_score}
+    return {"id": opp["id"], "decision": verdict.bid_decision, "priority": verdict.priority_score,
+            "by": first_pass.FIRST_PASS if quick else "analyst"}
 
 
 def _schedule_recheck(opp: dict, verdict) -> None:  # noqa: ANN001

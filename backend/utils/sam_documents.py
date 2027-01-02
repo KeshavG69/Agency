@@ -148,6 +148,9 @@ class Attachment:
 @dataclass
 class SolicitationDocuments:
     text: str = ""
+    # Every parsed file, whole. `text` is this cut to what the agents can hold (a digest when
+    # it is long); the first look reads this one.
+    full_text: str = ""
     document_url: Optional[str] = None
     fingerprint: str = ""
     attachments: list[dict] = field(default_factory=list)
@@ -501,6 +504,7 @@ def fetch_solicitation_documents(
         tried = any(m["reason"] == "could not be read" for m in result.attachments)
         result.error = "unreadable files" if tried else "nothing to parse"
         return result
+    result.full_text = "\n\n".join(texts)
     try:
         result.text = digest_documents(texts)
     except Exception as exc:  # noqa: BLE001 — the digest is the last step; keep the raw text

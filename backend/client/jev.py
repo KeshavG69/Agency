@@ -23,6 +23,12 @@ _RETRY = {429, 500, 502, 503, 504}
 def decide(state: dict | str, questions: dict, *, attempts: int = 3, timeout: float = 60.0) -> dict:
     """{question_id: answer} for one Decisions request. Raises after the last failed attempt:
     callers decide what a missing answer means (usually: keep the old behaviour)."""
+    return ask(state, questions, attempts=attempts, timeout=timeout)[0]
+
+
+def ask(state: dict | str, questions: dict, *, attempts: int = 3, timeout: float = 60.0) -> tuple[dict, dict]:
+    """`decide`, plus the request's usage ({input_tokens, cost, ...}) for callers that keep to a
+    token limit."""
     body = {"model": settings.JEV_MODEL, "state": state, "questions": questions}
     headers = {"Authorization": f"Bearer {settings.OPENROUTER_API_KEY}"}
     last: Exception | None = None
@@ -33,7 +39,8 @@ def decide(state: dict | str, questions: dict, *, attempts: int = 3, timeout: fl
                 time.sleep(float(r.headers.get("Retry-After") or 2 * attempt))
                 continue
             r.raise_for_status()
-            return (r.json() or {}).get("answers") or {}
+            body_out = r.json() or {}
+            return body_out.get("answers") or {}, body_out.get("usage") or {}
         except Exception as exc:  # noqa: BLE001
             last = exc
             if attempt < attempts:

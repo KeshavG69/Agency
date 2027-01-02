@@ -28,6 +28,8 @@ export interface Organization {
   // enters them comma-separated. Given to the agents as a RANKING signal, never a filter.
   keywords?: string[] | null;
   company_details?: CompanyDetails | null;
+  // What the company actually does: written from its website on UEI lookup, editable by an admin.
+  company_profile?: { description?: string; industry?: string; source_url?: string; generated?: boolean; edited_by?: string } | null;
   // Resolved workflow settings (defaults filled in by the server).
   workflow?: OrgWorkflow;
   created_at?: string;
@@ -68,6 +70,7 @@ export const organizationsApi = {
       name?: string;
       uei?: string;
       keywords?: string;
+      description?: string;
       contract_vehicles?: string[];
       sam_feed?: { enabled?: boolean; agencies?: string[] };
       upcoming_weekly?: { enabled?: boolean };

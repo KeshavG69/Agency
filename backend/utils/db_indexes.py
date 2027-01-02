@@ -34,6 +34,8 @@ _INDEXES: list[tuple[str, list, dict]] = [
     # users: find_one({email}) is the constant login / auth-dependency hit; the members
     # listing + role counts filter on organizations.$elemMatch(organization_id).
     ("users", [("email", ASCENDING)], {"unique": True}),
+    # notice_text: the whole text of a notice's documents, read once per first look.
+    ("notice_text", [("opportunity_id", ASCENDING), ("organization_id", ASCENDING)], {"unique": True}),
     ("users", [("organizations.organization_id", ASCENDING)], {}),
     # organizations: slug lookups during signup + slug-uniqueness generation loop.
     ("organizations", [("slug", ASCENDING)], {}),

@@ -79,6 +79,9 @@ def attach_documents(opportunity_id: str, organization_id: str, *, force: bool =
         changed = crm.set_document_text(
             opportunity_id, organization_id, docs.text, document_url=docs.document_url,
         )
+        from client.notice_text_store import keep_full_text
+
+        keep_full_text(opportunity_id, organization_id, docs.full_text, stored=docs.text)
     # A read failure (files selected, none downloadable/parseable) is usually transient — a
     # timeout, a 5xx. Recording its fingerprint would make it final: the next run sees the same
     # file set and skips it forever. So the fingerprint is withheld and the attempt counted;
